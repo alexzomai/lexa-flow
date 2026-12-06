@@ -67,7 +67,8 @@ lf task recover [--apply] | resume <ID> | adopt <branch> --owns PATH... [--brief
 lf task adopt <branch> --worktree PATH --owns PATH... --brief FILE [--port N] [--name TERMINAL] [--into FEATURE]
 lf task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliver [--retry-uncertain]
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
-  add       Boss. Records a task; nothing starts. --quiet prints only the new ID (for --depends-on
+  add       Boss. Records a task; nothing starts. --name is the worker's whole terminal name: PREFIX is
+            not added to it, so write it yourself (toy-api). --quiet prints only the new ID (for --depends-on
             and `task start`) instead of the task. --owns are literal repo-relative paths (`.` = whole repo).
             --into makes it a slice of an open feature: forked from and merged into that branch.
   list, show  `worktree` is null for a finished task whose worktree is gone (after cleanup).

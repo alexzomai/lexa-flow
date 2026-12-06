@@ -1116,7 +1116,7 @@ class TaskTests(unittest.TestCase):
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks OK\n')
         out,_=p.communicate(timeout=30);self.assertIn('waiting: fixture-merger is still working',out);self.assertTrue([c for c in self.calls('send') if 'Command: merge' in c[2]])
         # The lesson is asked for here, while the tasks that wait for this one have not started; cleanup does not ask again.
-        self.assertIn('lessons: feature took 2 review rounds (add it before `lf task accept`',out)
+        self.assertIn('lessons: feature took 2 review rounds (when tasks wait for this one, add it before `lf task accept`',out)
         self.call('accept',t['id']);self.assertNotIn('lessons:',self.call('feature','w-feature',cmd='cleanup-worker').stdout)
     def test_cleanup_refuses_the_wrong_terminal_dirty_work_and_env_values_never_leak(self):
         (self.repo/'.gitignore').write_text('.env\n');self.git('add','.gitignore');self.git('-c','commit.gpgsign=false','commit','-qm','ignore env')
