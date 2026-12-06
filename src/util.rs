@@ -1,5 +1,7 @@
 //! Small shared pieces: errors with exit codes, subprocesses, hc, time, atomic JSON, file locks.
+use regex::Regex;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -73,6 +75,34 @@ pub fn must(argv: &[&str]) -> Res<String> {
         return Err(fail(if m.is_empty() { format!("{} failed", argv[0]) } else { m.to_string() }));
     }
     Ok(o.out.trim().to_string())
+}
+/// What hc accepts as a terminal name: 1-32 of a-z 0-9 - _ . starting with a letter or digit, and not
+/// shaped like a terminal id (t7).
+pub fn valid_term_name(name: &str) -> bool {
+    Regex::new(r"^[a-z0-9][a-z0-9._-]{0,31}$").unwrap().is_match(name) && !Regex::new(r"^t[0-9]+$").unwrap().is_match(name)
+}
+/// A terminal name made from any text (a branch name with capitals, slashes or forty characters).
+/// A name that is already valid stays as it is; a changed one ends with a few characters of the
+/// text's hash, so two long branches never share a terminal.
+pub fn term_name(raw: &str) -> String {
+    if valid_term_name(raw) {
+        return raw.to_string();
+    }
+    let clean: String = raw.to_lowercase().chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c) { c } else { '-' }).collect();
+    let clean = clean.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    let hash: String = Sha256::digest(raw.as_bytes()).iter().take(3).map(|b| format!("{b:02x}")).collect();
+    let head: String = clean.chars().take(25).collect();
+    format!("{}-{hash}", if head.is_empty() { "x" } else { head.trim_end_matches('-') })
+}
+/// Why `hc` refused: its own message when it gave one.
+pub fn hc_said(out: &Res<Out>) -> String {
+    let raw = match out {
+        Ok(o) => format!("{}\n{}", o.err.trim(), o.out.trim()),
+        Err(e) => e.msg.clone(),
+    };
+    let said = raw.lines().find_map(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v["error"]["message"].as_str().map(str::to_string)));
+    let said = said.unwrap_or_else(|| raw.trim().chars().take(300).collect());
+    if said.is_empty() { "hc gave no reason".to_string() } else { said }
 }
 /// Run and ignore everything (the shell's `cmd >/dev/null 2>&1 || true`).
 pub fn quiet(argv: &[&str]) -> bool {
@@ -261,4 +291,21 @@ pub fn p(s: &str) -> &Path {
 }
 pub fn show(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{term_name, valid_term_name};
+
+    #[test]
+    fn a_terminal_name_is_made_from_any_branch_name() {
+        assert_eq!(term_name("toy-review-sber"), "toy-review-sber");
+        for raw in ["toy-review-more-limiters-token-bucket", "rep-review-feature/Monthly Summary", "-.x", "t7", "review-ветка"] {
+            let name = term_name(raw);
+            assert!(valid_term_name(&name), "{raw} -> {name}");
+            assert_eq!(name, term_name(raw));
+        }
+        assert_ne!(term_name("toy-review-more-limiters-token-bucket-a"), term_name("toy-review-more-limiters-token-bucket-b"));
+        assert!(!valid_term_name("Toy") && !valid_term_name("t12") && !valid_term_name("") && !valid_term_name(&"a".repeat(33)));
+    }
 }

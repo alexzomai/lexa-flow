@@ -12,7 +12,9 @@ open tasks and open features one per line (finished ones are counted; the JSON i
 Use it after a restart or context compaction instead of relying on memory.",
         "team-up" => "lf team-up
 Boss. Starts the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab) in the Boss's app space.
-Live terminals are left alone, so it is safe to rerun; a recreated one takes the old one's place.",
+Live terminals are left alone, so it is safe to rerun; a recreated one takes the old one's place.
+A merger or a dev server whose program ends right after it starts (a busy port, a wrong option) is an
+error, exit code 1, with what it printed; `lf restart-dev` checks the dev server the same way.",
         "team-down" => "lf team-down [--force]
 Boss, when the work is finished and the terminals should go. Stops and removes the merger and the dev
 server; `team-up` starts them again. Refuses while the merger is working, unless --force.
@@ -125,7 +127,9 @@ not, when it has served that many rounds in a row, or after `review-ok --fresh`.
 happened and why.
 Only for the exact HEAD the Boss allowed with review-ok, and once per allowance.
 A reviewer whose program ends right after it starts (a wrong REVIEWER_CMD) is an error, exit code 1,
-with what it printed: the round and the allowance are not used up.
+with what it printed: the round and the allowance are not used up. The same when hc refuses the
+terminal: the error carries hc's reason. The reviewer's terminal is <PREFIX>review-<branch>, shortened
+and cleaned when the branch name is longer or holds what a terminal name cannot.
 The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends on the program
 (recognised by name, or set with REVIEWER_HARNESS=claude|codex|other):
   codex   -m <model> --add-dir <reviews> <prompt>

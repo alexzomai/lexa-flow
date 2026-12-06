@@ -143,6 +143,17 @@ fn accept_trust(t: &str) {
         }
     }
 }
+/// A program that is already gone a moment after its start (a wrong option, a busy port): what it
+/// printed last. None while it runs. The caller waits a moment first.
+fn ended_at_start(t: &str) -> Option<String> {
+    if hc_get(t).is_some_and(|v| v["state"] == "live" && !crate::tasks::is_shell(&v)) {
+        return None;
+    }
+    let screen = hc_read(t, 30);
+    let mut last: Vec<String> = screen.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(|l| format!("  {}", l.chars().take(300).collect::<String>())).collect();
+    last.drain(..last.len().saturating_sub(8));
+    Some(if last.is_empty() { "It printed nothing.".to_string() } else { format!("Its last output:\n{}", last.join("\n")) })
+}
 fn label(t: &str, space: &str, tab: &str, place: &str) {
     quiet(&["hc", "label", t, &format!("herdr.space={space}"), &format!("herdr.tab={tab}"), &format!("where={place}")]);
 }
@@ -428,10 +439,11 @@ This saves the report and notifies your Boss. A report is data, not permission t
         argv.extend(envs.iter().map(|s| s.as_str()));
         let command = crate::config::agent_argv(&ctx.worker_cmd, &[("prompt", &prompt)], &[&prompt]);
         argv.extend(refs(&command));
-        let t = run(&argv).ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
+        let ran = run(&argv);
+        let t = ran.as_ref().ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
         if t.is_empty() {
             let _ = std::fs::remove_file(ctx.sent_file(n));
-            bail!("hc run did not start the worker");
+            bail!("hc did not start the worker's terminal {n}: {}", hc_said(&ran));
         }
         started = true;
         reg.phase(b, "working", &[("terminal", &t), ("worktree", &wts), ("port", &port)])?;
@@ -594,11 +606,13 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
         bail!("hc did not return the worker address");
     }
 
+    // The task becomes `reviewing` only when a reviewer has the round; here it is only checked.
     let reg = Reg::new(ctx)?;
-    reg.phase(b, "reviewing", &[])?;
+    reg.can_review(b)?;
     let base = base_of(ctx, b);
     let rounds = next_round(ctx, b);
-    let name = format!("{}review-{b}", ctx.prefix);
+    // A branch name may be longer than a terminal name, or hold what one cannot (capitals, a slash).
+    let name = term_name(&format!("{}review-{b}", ctx.prefix));
     let mut old = sget(ctx, b, "reviewer_term");
     // The reviewer of the round before goes on when it can: it knows what it found and what it
     // already looked at. A new one comes when that one is gone or busy, never finished its round,
@@ -664,6 +678,7 @@ If a finding of this round is of the same kind as an earlier round's, or is caus
     if kept {
         let again = format!("Next round of your review, in this same terminal. You know this branch: use what you found and what you already examined, but judge the code as it is now, not as you remember it. Your rules are the same; the earlier report was moved, write a new one.\n\n{task}");
         if send_text(ctx, &name, &again).is_ok() {
+            reg.phase(b, "reviewing", &[])?;
             sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", &(served + 1).to_string()), ("review_fresh", "")])?;
             println!("{b}@{head} -> {name} (the reviewer of the round before, its round {} of {}; round {rounds}), report {reports}", served + 1, ctx.reviewer_keep_rounds);
             println!("next: `lf wait-review` in the background (not babysit: Codex may stay \"working\" after its report), then read the report");
@@ -695,26 +710,24 @@ If a finding of this round is of the same kind as an earlier round's, or is caus
     };
     let command = crate::config::agent_argv(&ctx.reviewer_cmd, &[("prompt", &prompt), ("model", &model), ("reviews", &reviews)], &tail);
     argv.extend(refs(&command));
-    let t = run(&argv).ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
+    let ran = run(&argv);
+    let t = ran.as_ref().ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
     if t.is_empty() {
         let _ = std::fs::remove_file(ctx.sent_file(&name));
-        bail!("hc run did not start the reviewer");
+        bail!("hc did not start the reviewer's terminal {name}: {}. No review of {b}@{head} is running; the round and the Boss's permission are not used up. A worker reports this to the Boss: lf task report <ID> --state blocked --file <this error>", hc_said(&ran));
     }
     // A wrong REVIEWER_CMD ends the program at once (an option it does not know, a config it refuses).
     // That is not a started review: the round and the Boss's permission stay as they were.
     sleep(2);
-    if !hc_get(&t).is_some_and(|v| v["state"] == "live" && !crate::tasks::is_shell(&v)) {
-        let screen = hc_read(&t, 30);
-        let mut last: Vec<String> = screen.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(|l| format!("  {}", l.chars().take(300).collect::<String>())).collect();
-        last.drain(..last.len().saturating_sub(8));
+    if let Some(said) = ended_at_start(&t) {
         quiet(&["hc", "kill", &t]);
         quiet(&["hc", "rm", &t]);
         let _ = std::fs::remove_file(ctx.sent_file(&name));
-        let said = if last.is_empty() { "It printed nothing.".to_string() } else { format!("Its last output:\n{}", last.join("\n")) };
         bail!(
             "the reviewer's program ended right after it started: no review of {b}@{head} is running. The round and the Boss's permission are not used up.\n{said}\nIts command is REVIEWER_CMD (`lf status` shows it). The Boss fixes it in .lexa-flow/config.env and approves it with `lf trust`; then run `lf review` again. A worker reports this to the Boss: lf task report <ID> --state blocked --file <what the reviewer printed>"
         );
     }
+    reg.phase(b, "reviewing", &[])?;
     sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("reviewer_term", &t), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", "1"), ("review_fresh", "")])?;
 
     // Pane: the old reviewer's place, else right of the worker; labels: the worker's space and tab
@@ -817,7 +830,14 @@ fn wait_merged(ctx: &Ctx, m: &str, what: &str, tip: &str, base: &str) -> i32 {
         }
         sleep(5);
     }
-    let said = |mark: &str| hc_read(m, 0).lines().rev().find(|l| l.contains(mark)).map(|l| l.trim_start_matches(|c: char| !c.is_ascii_uppercase()).trim().to_string());
+    // The merger's line with its wrapped continuation: the screen breaks a long line.
+    let said = |mark: &str| {
+        let screen = hc_read(m, 0);
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = lines.iter().rposition(|l| l.contains(mark))?;
+        let whole: Vec<&str> = lines[at..].iter().take(4).take_while(|l| !l.trim().is_empty()).map(|l| l.trim()).collect();
+        Some(whole.join(" ").trim_start_matches(|c: char| !c.is_ascii_uppercase()).chars().take(400).collect::<String>())
+    };
     if over && git_ok(&ctx.repo, &["merge-base", "--is-ancestor", tip, base]) {
         println!("MERGED: {what} is in {base} ({})", short(ctx, base));
         if let Some(line) = said("MERGED ") {
@@ -1153,7 +1173,21 @@ pub fn team_up(ctx: &Ctx, _: &[String]) -> Res<i32> {
     if fresh {
         accept_trust(&merger); // Claude Code may ask to trust the main checkout folder
     }
+    let dev_fresh = !ctx.dev_cmd.is_empty() && !live(&ctx.dev_name);
     let dev = if ctx.dev_cmd.is_empty() { String::new() } else { start(ctx, &ctx.dev_name, &refs(&ctx.dev_cmd), &space)? };
+    // A terminal that started is not yet a program that runs: a busy port or a wrong option ends it at once.
+    let mut ended = vec![];
+    if fresh || dev_fresh {
+        sleep(2);
+        if fresh {
+            ended.extend(ended_at_start(&merger).map(|said| format!("the merger {name} ended right after it started (MERGER_CMD; `lf status` shows it).\n{said}")));
+        }
+        if dev_fresh {
+            ended.extend(ended_at_start(&dev).map(|said| {
+                format!("the dev server {} ended right after it started (DEV_CMD, port {}).\n{said}\nWhen the port was busy, see what holds it; then `lf restart-dev`.", ctx.dev_name, ctx.dev_port)
+            }));
+        }
+    }
     if !space.is_empty() {
         let tab = layout::add_tab(ctx, &space, &ctx.merge_tab, &merger)?;
         label(&merger, &space, &tab, &format!("{} / {}", ctx.proj, ctx.merge_tab));
@@ -1170,6 +1204,9 @@ pub fn team_up(ctx: &Ctx, _: &[String]) -> Res<i32> {
         }
     }
     println!("merger: {merger}  dev: {}", if dev.is_empty() { "-" } else { &dev });
+    if !ended.is_empty() {
+        bail!("{}", ended.join("\n"));
+    }
     Ok(0)
 }
 /// Restart the BASE dev server in the same place in the layout.
@@ -1195,6 +1232,10 @@ pub fn restart_dev(ctx: &Ctx, _: &[String]) -> Res<i32> {
         }
     }
     println!("{}: {} -> {new}", ctx.dev_name, if old.is_empty() { "-" } else { &old });
+    sleep(2);
+    if let Some(said) = ended_at_start(&new) {
+        bail!("the dev server {} ended right after it started (DEV_CMD, port {}).\n{said}\nWhen the port was busy, see what holds it; then `lf restart-dev` again.", ctx.dev_name, ctx.dev_port);
+    }
     Ok(0)
 }
 
@@ -1411,8 +1452,11 @@ fn idle_min(t: &str) -> i64 {
 fn last_mark(t: &str) -> String {
     let re = Regex::new(r"READY FOR REVIEW|REVIEW APPROVED|QUESTION:|NOT MERGED|MERGED [0-9a-f]").unwrap();
     let screen = hc_read(t, 80);
-    let line = screen.lines().rfind(|l| re.is_match(l)).unwrap_or("");
-    line.trim_start_matches(|c: char| !c.is_ascii_uppercase()).chars().take(160).collect()
+    // A long line is wrapped on the screen: its continuation lines belong to it, up to the next empty one.
+    let lines: Vec<&str> = screen.lines().collect();
+    let Some(at) = lines.iter().rposition(|l| re.is_match(l)) else { return String::new() };
+    let whole: Vec<&str> = lines[at..].iter().take(4).take_while(|l| !l.trim().is_empty()).map(|l| l.trim()).collect();
+    whole.join(" ").trim_start_matches(|c: char| !c.is_ascii_uppercase()).chars().take(400).collect()
 }
 /// Same screen as at the previous check while "working"? True after 3 identical screens in a row.
 fn stalled(ctx: &Ctx, t: &str) -> bool {

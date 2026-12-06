@@ -30,6 +30,10 @@ with open(root/'hc.lock','a') as lock:
   if os.environ.get('HC_LS_FAIL'):sys.exit(3)
   print(json.dumps({'terminals':list(db.values())}))
  elif args[0]=='run':
+  import re
+  name=args[args.index('--name')+1]   # the real hc refuses such names
+  why=os.environ.get('HC_RUN_ERROR') or ('' if re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,31}',name) and not re.fullmatch(r't[0-9]+',name) else 'bad name "%s": use 1-32 of a-z 0-9 - _ . starting with a letter or digit, not shaped like an id (t7)'%name)
+  if why:sys.stderr.write(json.dumps({'error':{'kind':'invalid_params','message':why}})+'\n');sys.exit(2)
   seq=root/'hc.seq';n=int(seq.read_text())+1 if seq.exists() else len(db)+1;seq.write_text(str(n))  # an address is never reused
   address='t'+str(n); labels={}
   for i,a in enumerate(args):
@@ -608,8 +612,8 @@ class TaskTests(unittest.TestCase):
         for _ in range(100):
             if sum('Command: merge feature' in c[2] for c in self.calls('send'))==2:break
             time.sleep(0.05)
-        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks: 31 tests OK\n')
-        out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,0,out);self.assertIn('MERGED: feature is in main',out);self.assertIn('merger: MERGED abc1234 — checks: 31 tests OK',out)
+        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks: 31 tests OK, the served\n  page now shows the tags\n\n❯ \n')
+        out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,0,out);self.assertIn('MERGED: feature is in main',out);self.assertIn('merger: MERGED abc1234 — checks: 31 tests OK, the served page now shows the tags',out)
     def test_project_kind_gives_each_role_its_hints_and_no_kind_gives_none(self):
         self.launch(self.add('plain'));self.assertNotIn('Hints for this kind of project',self.calls('run')[0][-1])
         self.assertIn('Kind: not set',self.call(cmd='status').stdout)
@@ -742,6 +746,32 @@ class TaskTests(unittest.TestCase):
         self.change(t,body='fixed\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok')
         out=self.call('feature',cmd='review').stdout;self.assertEqual(len([c for c in self.calls('run') if 'lexa.role=reviewer' in c]),2)
         self.assertFalse([c for c in self.calls('send') if c[1]=='fixture-review-feature']);self.assertNotIn('a new reviewer:',out);self.assertIn('This is review round 2',self.calls('run')[-1][-1])
+    def test_a_long_branch_name_still_gets_a_reviewer_terminal(self):
+        b='more-limiters-token-bucket-refill';t=self.launch(self.cli('add','--branch',b,'--name','w-long','--brief',self.brief,'--owns','a.txt')['id'])
+        head=self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call(b,cmd='review-ok');self.call(b,cmd='review')
+        run=self.calls('run')[-1];name=run[run.index('--name')+1];self.assertRegex(name,r'^fixture-review-more-limit-[0-9a-f]{6}$');self.assertLessEqual(len(name),32)
+        # The round is followed under that name.
+        (self.local/'reviews'/('review-'+b+'.md')).write_text(b+'@'+head+': APPROVED — fixture\n');self.term(name,status='done')
+        r=self.run_cmd('wait-review',b);self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn(name,self.call(cmd='status').stdout)
+    def test_a_terminal_name_hc_would_refuse_is_refused_when_the_task_is_added(self):
+        for name in ['Worker','w'*33,'t7','-w','w/x']:
+            r=self.call('add','--branch','named','--name',name,'--brief',self.brief,'--owns','a.txt',ok=False);self.assertIn('will not work: hc takes 1-32 characters of a-z 0-9 - _ .',r.stderr)
+        self.cli('add','--branch','named','--name','w.named_1','--brief',self.brief,'--owns','a.txt')
+    def test_a_reviewer_terminal_that_hc_refuses_leaves_the_round_and_the_task_as_they_were(self):
+        t=self.ready();r=self.call('feature',ok=False,env={'HC_RUN_ERROR':'no room for another terminal'},cmd='review')
+        self.assertIn("hc did not start the reviewer's terminal fixture-review-feature: no room for another terminal. No review of feature@",r.stderr)
+        self.assertEqual(self.task(t['id'])['state'],'ready_for_review');self.assertNotIn('reviewing',[e['kind'] for e in self.task(t['id'])['history']])
+        self.call('feature',cmd='review');self.assertEqual(self.task(t['id'])['state'],'reviewing')
+        k=self.add('second','b.txt');r=self.call('start',k,env={'HC_RUN_ERROR':'no room for another terminal'},ok=False);self.assertIn("hc did not start the worker's terminal w-second: no room for another terminal",r.stderr+r.stdout+json.dumps(self.task(k)))
+    def test_team_up_says_when_the_dev_server_or_the_merger_ended_at_start(self):
+        conf=self.conf;conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\nDEV_PORT=4100\n')
+        dead={'HC_NEW_STATE':'finished','HC_NEW_SCREEN':'OSError: [Errno 98] Address already in use\n'}
+        r=self.call(ok=False,env=dead,cmd='team-up');self.assertEqual(r.returncode,1);self.assertIn('merger: ',r.stdout)
+        self.assertIn('the dev server fixture-dev ended right after it started (DEV_CMD, port 4100).',r.stderr);self.assertIn('  OSError: [Errno 98] Address already in use',r.stderr)
+        self.assertIn('the merger fixture-merger ended right after it started (MERGER_CMD',r.stderr);self.assertIn('lf restart-dev',r.stderr)
+        r=self.call(ok=False,env=dead,cmd='restart-dev');self.assertIn('the dev server fixture-dev ended right after it started',r.stderr)
+        # Once they run, the same commands succeed, and a team that is already up is not checked again.
+        self.call(cmd='restart-dev');self.call(cmd='team-up');self.call(env=dead,cmd='team-up')
     def test_a_reviewer_whose_program_ends_at_start_is_not_a_started_review(self):
         t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok')
         dead={'HC_NEW_STATE':'finished','HC_NEW_SCREEN':'Error loading config.toml: invalid transport\n','LEXA_FLOW_TEST_FAST':'1'}
