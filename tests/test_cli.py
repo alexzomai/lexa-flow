@@ -238,6 +238,23 @@ class TaskTests(unittest.TestCase):
         (self.repo/'.env').write_text('SECRET=fixture\n');(self.repo/'.git/info/exclude').write_text('/.lexa-f*/\n/.env\n')
         t=self.launch(self.add());self.assertTrue((Path(t['worktree'])/'.env').is_file())
         self.conf.write_text(self.conf.read_text()+'COPY=()\n');t=self.launch(self.add('second','b.txt'));self.assertFalse((Path(t['worktree'])/'.env').exists())
+    def test_the_order_of_tasks_that_have_not_started_can_be_changed(self):
+        a=self.add('first','a.txt');b=self.add('second','b.txt',deps=[a]);c=self.add('third','c.txt',deps=[b]);self.cli('start',a);self.cli('start',b);self.cli('start',c)
+        self.assertEqual(self.task(b)['state'],'queued')
+        # Every refusal leaves the task as it was.
+        for args,why in [((b,),'--on <ID>... (replaces its dependencies) or --on-nothing'),((b,'--on',a,'--on-nothing'),'--on <ID>...'),((b,'--on',b),'cannot wait for itself'),
+                         ((b,'--on',c),c+' waits for '+b+' itself'),((b,'--on','T0099'),'T0099'),((a,'--on-nothing'),a+' is working: its dependencies mattered only before it started')]:
+            r=self.call('depend',*args,ok=False);self.assertEqual(r.returncode,1);self.assertIn(why,r.stderr)
+        r=self.call('depend',b,'--on-nothing',env={'HC_TERMINAL_ID':t} if (t:=self.task(a)['terminal']) else None,ok=False);self.assertIn('recorded coordinator',r.stderr)
+        self.assertEqual(self.task(b)['depends_on'],[a]);self.assertEqual(self.task(b)['state'],'queued')
+        # Cancelling a dependency names the tasks left waiting for nothing; a cancelled task cannot be waited for.
+        r=self.cli('cancel',b);self.assertEqual(r['dependants'],[c]);self.assertIn(c+' depended on '+b+' and will never start now',r['note'])
+        r=self.call('depend',c,'--on',b,ok=False);self.assertIn(b+' is cancelled',r.stderr)
+        # The third task now waits for the first one only; then for nothing, and starts at once.
+        r=self.cli('depend',c,'--on',a,a);self.assertEqual(r['depends_on'],[a]);self.assertEqual(r['state'],'queued');self.assertEqual(self.task(c)['history'][-1]['kind'],'dependencies_changed')
+        r=self.cli('depend',c,'--on-nothing');self.assertEqual(r['depends_on'],[]);self.assertEqual(self.task(c)['state'],'working');self.assertEqual(len(self.calls('run')),2)
+        self.assertNotIn('dependants',self.cli('cancel',self.add('alone','d.txt')))
+        self.feature();part=self.slice('sber-part','e.txt');r=self.call('depend',part,'--on',a,ok=False);self.assertIn('dependency '+a+' merges into main, not sber',r.stderr)
     def test_a_boss_that_replaces_a_lost_one_takes_its_tasks_over(self):
         t=self.launch(self.add());waiting=self.add('later','b.txt',deps=[t['id']]);self.cli('start',waiting);self.change(t)
         db=self.db();db['boss2']={'address':'boss2','name':'boss2','state':'live','status':{'state':'idle','app':'claude'},'labels':{}};self.db(db)

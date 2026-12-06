@@ -936,7 +936,62 @@ impl<'a> Reg<'a> {
         task["state"] = json!("cancelled");
         Self::event(task, "cancelled", json!({}));
         self.save(&data)?;
-        Ok(json!({"id": id, "state": "cancelled"}))
+        // A cancelled dependency is never satisfied: say which tasks now wait for nothing.
+        let waiting: Vec<String> = tasks(&data).filter(|t| !is(t, FINAL) && strings(&t["depends_on"]).contains(&id)).map(|t| text(t, "id")).collect();
+        let mut result = json!({"id": id, "state": "cancelled"});
+        if !waiting.is_empty() {
+            result["dependants"] = json!(waiting);
+            result["note"] = json!(format!("{} depended on {id} and will never start now: cancel them too, or give them other dependencies (lf task depend <ID> --on <ID>... | --on-nothing)", waiting.join(", ")));
+        }
+        Ok(result)
+    }
+    /// Change what a task waits for, while it has not started: the order of slices changed.
+    pub fn change_deps(&self, key: &str, deps: &[String], none: bool) -> Res<Value> {
+        if deps.is_empty() != none {
+            bail!("say what the task waits for: --on <ID>... (replaces its dependencies) or --on-nothing");
+        }
+        let _dispatch = self.lock("dispatch")?;
+        let _guard = self.lock("registry")?;
+        let mut data = self.read()?;
+        let id = self.find(&data, key)?;
+        let task = data["tasks"][id.as_str()].clone();
+        self.actor(&task, false)?;
+        if !["todo", "queued"].contains(&st(&task)) {
+            bail!("{id} is {}: its dependencies mattered only before it started", st(&task));
+        }
+        let mut dependencies: Vec<String> = vec![];
+        for raw in deps {
+            let dep_id = self.find(&data, raw)?;
+            let dep = &data["tasks"][dep_id.as_str()];
+            if dep_id == id {
+                bail!("a task cannot wait for itself");
+            }
+            if st(dep) == "cancelled" {
+                bail!("{dep_id} is cancelled: a task that waits for it never starts");
+            }
+            if dep["base"] != task["base"] {
+                bail!("dependency {dep_id} merges into {}, not {}", text(dep, "base"), text(&task, "base"));
+            }
+            // No circle: nothing this task would wait for may itself wait for this task.
+            let (mut seen, mut todo) = (vec![], vec![dep_id.clone()]);
+            while let Some(next) = todo.pop() {
+                if next == id {
+                    bail!("{dep_id} waits for {id} itself (directly or through other tasks): that order can never start");
+                }
+                if !seen.contains(&next) {
+                    todo.extend(strings(&data["tasks"][next.as_str()]["depends_on"]));
+                    seen.push(next);
+                }
+            }
+            if !dependencies.contains(&dep_id) {
+                dependencies.push(dep_id);
+            }
+        }
+        let task = &mut data["tasks"][id.as_str()];
+        task["depends_on"] = json!(dependencies);
+        Self::event(task, "dependencies_changed", json!({"depends_on": dependencies}));
+        self.save(&data)?;
+        Ok(data["tasks"][id.as_str()].clone())
     }
     /// Replace the brief of a task that has not started yet (a finding to add, a clearer scope).
     pub fn change_brief(&self, key: &str, file: &Path) -> Res<Value> {
@@ -1253,13 +1308,13 @@ const USAGE: &str = "usage: lf task add --branch B --name N --brief FILE --owns 
        lf task list | features | schedule | recover [--apply] | takeover | deliver [--retry-uncertain]
        lf task show|start|resume|accept|cancel <ID>
        lf task report <ID> --state <state> --file <report.md>
-       lf task scope <ID> --owns PATH... | brief <ID> --file FILE
+       lf task scope <ID> --owns PATH... | brief <ID> --file FILE | depend <ID> --on ID... | depend <ID> --on-nothing
        lf task adopt <branch> --owns PATH... [--brief FILE]
        lf task adopt <branch> --worktree PATH --owns PATH... --brief FILE [--port N] [--name N] [--into FEATURE]";
 
 pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
     let Some(cmd) = argv.first() else { bail!("{USAGE}") };
-    let a = Args::parse(&argv[1..], &["--branch", "--name", "--brief", "--owns", "--owner", "--depends-on", "--into", "--state", "--file", "--worktree", "--port"], &["--apply", "--retry-uncertain", "--quiet"])?;
+    let a = Args::parse(&argv[1..], &["--branch", "--name", "--brief", "--owns", "--owner", "--depends-on", "--into", "--state", "--file", "--worktree", "--port", "--on"], &["--apply", "--retry-uncertain", "--quiet", "--on-nothing"])?;
     let quiet = a.flags.iter().any(|f| f == "--quiet");
     if quiet && cmd != "add" {
         bail!("--quiet is for `lf task add` only: it prints the new task's ID instead of the task");
@@ -1301,6 +1356,15 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
             result
         }
         "scope" => r.change_scope(a.pos(0, "ID")?, &a.all("--owns"))?,
+        "depend" => {
+            // `--on T0001 T0002` and `--on T0001 --on T0002` both name two.
+            let on: Vec<String> = a.all("--on").into_iter().chain(a.positional.iter().skip(1).cloned()).collect();
+            let result = r.change_deps(a.pos(0, "ID")?, &on, a.flags.iter().any(|f| f == "--on-nothing"))?;
+            // A queued task whose last obstacle this was starts now, like after `accept`.
+            let mut result = result;
+            result["queue"] = r.schedule(None)?;
+            result
+        }
         "brief" => r.change_brief(a.pos(0, "ID")?, p(&a.need("--file")?))?,
         "adopt" => match a.one("--worktree") {
             Some(wt) => r.adopt_orphan(a.pos(0, "branch")?, &wt, &a.all("--owns"), a.one("--brief").as_deref(), a.one("--port").as_deref(), a.one("--name").as_deref(), a.one("--into").as_deref())?,

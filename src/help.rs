@@ -70,6 +70,7 @@ lf task accept <ID>
 lf task recover [--apply] | takeover | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
 lf task adopt <branch> --worktree PATH --owns PATH... --brief FILE [--port N] [--name TERMINAL] [--into FEATURE]
 lf task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliver [--retry-uncertain]
+lf task depend <ID> --on ID... | depend <ID> --on-nothing
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
   add       Boss. Records a task; nothing starts. --name is the worker's whole terminal name: PREFIX is
             not added to it, so write it yourself (toy-api). --quiet prints only the new ID (for --depends-on
@@ -112,7 +113,12 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
             The worker's terminal is --name (default w-<branch>); `task scope <ID> --owns ...` changes the paths later.
   brief     Boss. Replaces the brief of a task that has not started (todo or queued). A started worker
             already has its brief: send it the change with `lf send`.
-  cancel    Boss. Metadata only; refuses while the worker or its reviewer is live.
+  cancel    Boss. Metadata only; refuses while the worker or its reviewer is live. Tasks that depended
+            on it never start: the answer lists them (`dependants`); cancel them too or `depend` them.
+  depend    Boss. Replaces what a task that has not started (todo or queued) waits for: --on ID...
+            (each merges into the same branch, is not cancelled and does not itself wait for this
+            task), or --on-nothing. A queued task with nothing left to wait for starts at once;
+            `queue` in the answer says what started. Refused (exit 1) for a started task.
 `lf playbook tasks` prints the full contract.",
         "mkworker" => "lf mkworker <branch> <terminal-name> <task-file>
 Boss. Direct launch of one worker: worktree from BASE, COPY, WT_SETUP, a free port, the worker in its own
