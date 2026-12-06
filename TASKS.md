@@ -26,6 +26,8 @@ lf task start T0002
 lf task list
 ```
 
+Every `task` command prints JSON. A task's `history` is printed only by `lf task show <ID>`; the other commands give its length as `events`. `--quiet` on `add` prints the ID alone.
+
 `--name` is the worker's terminal name, and hc takes only 1-32 characters of `a-z 0-9 - _ .` (no capitals) that start with a letter or digit: a name it would refuse is refused by `task add`. Branch names are free; the reviewer's terminal name is derived from the branch and shortened when needed.
 
 `add` only records a task. `start` authorizes queueing/dispatch. Only queued tasks can be dispatched automatically; an unstarted `todo` never launches itself. `schedule` dispatches eligible queued tasks owned by the current actual coordinator. Queue order is stable, but an unrelated blocked task does not prevent disjoint eligible work from starting.

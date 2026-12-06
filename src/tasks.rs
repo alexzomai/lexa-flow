@@ -79,6 +79,21 @@ pub fn overlap(left: &[String], right: &[String]) -> bool {
 }
 
 /// A kept shell must not be mistaken for the agent that used to run in the terminal.
+/// Replaces every task's `history` by its length (`events`), at any depth of a command's result.
+fn brief_history(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if o.contains_key("id")
+                && let Some(Value::Array(events)) = o.remove("history")
+            {
+                o.insert("events".into(), json!(events.len()));
+            }
+            o.values_mut().for_each(brief_history);
+        }
+        Value::Array(a) => a.iter_mut().for_each(brief_history),
+        _ => {}
+    }
+}
 /// A worker's terminal name must be one hc will take: better refused here than at the launch.
 fn check_name(name: &str) -> Res<()> {
     if !valid_term_name(name) {
@@ -191,6 +206,11 @@ impl<'a> Reg<'a> {
         }
         if !git(p(&wt), &["status", "--porcelain"])?.is_empty() {
             bail!("integration worktree {wt} has uncommitted changes");
+        }
+        // Where the feature is merged: the merger refuses a base checkout that is not clean.
+        let stray = dirty(&self.ctx.repo);
+        if !stray.is_empty() {
+            bail!("the main checkout {} has uncommitted or untracked files, and the merger does not merge into it then:\n{stray}\nCommit them on {}, ignore them or remove them", self.ctx.repo.display(), self.ctx.base);
         }
         Ok(format!("{feature}@{}, {merged} slices merged", git(p(&wt), &["rev-parse", "--short", "HEAD"])?))
     }
@@ -1177,7 +1197,7 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
         bail!("--quiet is for `lf task add` only: it prints the new task's ID instead of the task");
     }
     let r = Reg::new(ctx)?;
-    let result = match cmd.as_str() {
+    let mut result = match cmd.as_str() {
         "add" => {
             let owns = a.all("--owns");
             if owns.is_empty() {
@@ -1222,6 +1242,10 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
         "cancel" => r.cancel(a.pos(0, "ID")?)?,
         _ => bail!("{USAGE}"),
     };
+    // A task's history grows with every event; only `task show` prints it. The others say how long it is.
+    if cmd != "show" {
+        brief_history(&mut result);
+    }
     if quiet {
         // For scripts: the ID alone, ready for --depends-on and `task start`.
         println!("{}", text(&result, "id"));

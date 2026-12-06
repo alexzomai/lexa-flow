@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://docs.anthropic.com/en/docs/claude-code/skills"><img alt="Claude Code skill" src="https://img.shields.io/badge/Claude%20Code-skill-D97757?style=flat-square"></a>
-  <a href="https://herdr.app"><img alt="Runs on Herdr" src="https://img.shields.io/badge/runs%20on-Herdr-111111?style=flat-square"></a>
+  <a href="https://herdr.dev/"><img alt="Runs on Herdr" src="https://img.shields.io/badge/runs%20on-Herdr-111111?style=flat-square"></a>
   <a href="https://github.com/Fission-AI/OpenSpec"><img alt="OpenSpec ready" src="https://img.shields.io/badge/OpenSpec-ready-2EA44F?style=flat-square"></a>
   <img alt="macOS | Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?style=flat-square">
   <img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
@@ -107,7 +107,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
 | כלי | בשביל מה |
 | --- | --- |
-| [Herdr](https://herdr.app) עם `hc` (herdr-core) | טרמינלים, חלוניות, מרחבים |
+| [Herdr](https://herdr.dev/) עם `hc` (herdr-core) | טרמינלים, חלוניות, מרחבים |
 | [`claude`](https://docs.anthropic.com/en/docs/claude-code) | בוס, עובדים, ממזג |
 | [`codex`](https://github.com/openai/codex) | סוקרים |
 | `git`, `bash` | worktrees; קובץ ההגדרות של הפרויקט הוא קובץ bash |
