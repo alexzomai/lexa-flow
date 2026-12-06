@@ -1175,7 +1175,7 @@ class TaskTests(unittest.TestCase):
         self.term('fixture-merger',state='finished');r=self.run_cmd('merge','--wait','feature');self.assertNotEqual(r.returncode,0)
     def test_a_merge_with_wait_waits_its_turn_and_a_dirty_base_checkout_is_refused_before_the_merger_is_asked(self):
         t=self.launch(self.add());self.change(t);self.approve(t);self.call(cmd='team-up');self.term('fixture-merger',status='idle')
-        state=self.local/'state.json';data=json.loads(state.read_text());data['feature']['rounds']='2';state.write_text(json.dumps(data))
+        state=self.local/'state.json';data=json.loads(state.read_text());data['feature']['rounds']='2';data['feature']['review_notes']='- round 1: the changelog is left to the last slice';state.write_text(json.dumps(data))
         # An untracked file in the checkout the merge goes into: the merger would refuse, so lf says it first.
         self.assertNotIn('warning: the main checkout',self.call(cmd='status').stdout)
         (self.repo/'stray.txt').write_text('left by someone\n')
@@ -1191,7 +1191,9 @@ class TaskTests(unittest.TestCase):
             if p.poll() is not None:break
         self.assertIsNone(p.poll(),'merge --wait must wait for a busy merger');self.assertFalse([c for c in self.calls('send') if 'Command: merge' in c[2]])
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks OK\n')
-        out,_=p.communicate(timeout=30);self.assertIn('waiting: fixture-merger is still working',out);self.assertTrue([c for c in self.calls('send') if 'Command: merge' in c[2]])
+        out,_=p.communicate(timeout=30);self.assertIn('waiting: fixture-merger is still working',out);asked=[c[2] for c in self.calls('send') if 'Command: merge' in c[2]];self.assertTrue(asked)
+        # The merger also gets what the Boss settled during review.
+        self.assertIn('What the Boss settled for this branch during review',asked[-1]);self.assertIn('- round 1: the changelog is left to the last slice',asked[-1])
         # The lesson is asked for here, while the tasks that wait for this one have not started; cleanup does not ask again.
         self.assertIn('lessons: feature took 2 review rounds (when tasks wait for this one, add it before `lf task accept`',out)
         self.call('accept',t['id']);self.assertNotIn('lessons:',self.call('feature','w-feature',cmd='cleanup-worker').stdout)

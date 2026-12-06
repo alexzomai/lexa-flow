@@ -136,7 +136,7 @@ A review that ended without a verdict (the reviewer crashed or could not start) 
 retry keeps the round number.
 The note goes to the worker and into the prompt of this and every later reviewer of the branch: use it
 to pin how the task is to be read (\"an empty description is allowed\"). Notes add up: a later note
-does not replace an earlier one, so write only what is new.
+does not replace an earlier one, so write only what is new. The merger gets them with the merge.
 --fresh makes this round start with a new reviewer even when the one of the round before could go on
 (REVIEWER_KEEP_ROUNDS above 1): a second opinion.
 --babysit then waits for the worker's review turn like `lf babysit <worker>` (exit codes 0/1/2/4):

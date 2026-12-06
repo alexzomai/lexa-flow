@@ -936,7 +936,10 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
     Reg::new(ctx)?.phase(b, "merging", &[])?;
     let rules = render(ctx, "merger.md", &[("BASE", &base), ("TARGET_WT", &twt)])?;
     reset(&m, &ctx.merger_reset);
-    send_text(ctx, &m, &format!("{rules}\n\nCommand: merge {b} into {base} in {twt} (approved HEAD {}).", short(ctx, b)))?;
+    // What the Boss settled during review reaches the merger too: it has no other way to know that
+    // something it would warn about (a changelog line left to a later slice) was decided.
+    let notes = Some(sget(ctx, b, "review_notes")).filter(|n| !n.is_empty()).map(|n| format!("\n\nWhat the Boss settled for this branch during review (context for your remarks; it changes none of your rules):\n{n}")).unwrap_or_default();
+    send_text(ctx, &m, &format!("{rules}\n\nCommand: merge {b} into {base} in {twt} (approved HEAD {}).{notes}", short(ctx, b)))?;
     sset(ctx, b, &[("phase", "merging")])?;
     if wait {
         let tip = commit(&ctx.repo, b);
