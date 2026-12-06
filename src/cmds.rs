@@ -154,6 +154,16 @@ fn ended_at_start(t: &str) -> Option<String> {
     last.drain(..last.len().saturating_sub(8));
     Some(if last.is_empty() { "It printed nothing.".to_string() } else { format!("Its last output:\n{}", last.join("\n")) })
 }
+/// A branch with a slash has its worktree one folder down; that folder goes when it is empty.
+fn prune_parents(ctx: &Ctx, wt: &Path) {
+    let mut dir = wt.parent();
+    while let Some(d) = dir {
+        if d == ctx.wt_root || !d.starts_with(&ctx.wt_root) || std::fs::remove_dir(d).is_err() {
+            break;
+        }
+        dir = d.parent();
+    }
+}
 fn label(t: &str, space: &str, tab: &str, place: &str) {
     quiet(&["hc", "label", t, &format!("herdr.space={space}"), &format!("herdr.tab={tab}"), &format!("where={place}")]);
 }
@@ -231,8 +241,11 @@ pub struct Round {
 /// left out by the recorded number of rounds.
 pub fn review_rounds(ctx: &Ctx, b: &str) -> Vec<Round> {
     let done = sget(ctx, b, "rounds").parse::<usize>().unwrap_or(0);
-    let (current, kept) = (format!("review-{b}.md"), format!("review-{b}."));
-    let mut found: Vec<(std::time::SystemTime, PathBuf, String, String)> = std::fs::read_dir(&ctx.reviews)
+    // A branch with a slash (feature/x) has its reports one folder down: reviews/review-feature/x.md.
+    let file = ctx.report_file(b);
+    let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let (current, kept) = (format!("{stem}.md"), format!("{stem}."));
+    let mut found: Vec<(std::time::SystemTime, PathBuf, String, String)> = std::fs::read_dir(file.parent().unwrap_or(&ctx.reviews))
         .into_iter()
         .flatten()
         .flatten()
@@ -559,6 +572,10 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     }
     send_checked(ctx, &w, &msg)?;
     println!("{b}@{head}: review allowed (round {rounds}), told {w}");
+    let kept = notes.lines().count() - usize::from(!note.is_empty());
+    if kept > 0 {
+        println!("your {kept} earlier note(s) for this branch stay in every reviewer's task; no need to repeat them");
+    }
     if wait {
         return babysit(ctx, &[w]); // the review turn, with babysit's own exit code
     }
@@ -909,7 +926,15 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
     sset(ctx, b, &[("phase", "merging")])?;
     if wait {
         let tip = commit(&ctx.repo, b);
-        return Ok(wait_merged(ctx, &m, b, &tip, &base));
+        let code = wait_merged(ctx, &m, b, &tip, &base);
+        // Said here, not only at cleanup: `task accept` starts the slices that wait for this one, and
+        // a lesson added after that reaches none of them.
+        let rounds = sget(ctx, b, "rounds").parse::<i64>().unwrap_or(0);
+        if code == 0 && rounds > 1 {
+            println!("{}", crate::lessons::reminder(ctx, &format!("{b} took {rounds} review rounds (add it before `lf task accept`: the tasks it starts get the lessons there are at that moment)")));
+            sset(ctx, b, &[("lesson_told", "1")])?;
+        }
+        return Ok(code);
     }
     println!("{b} -> {m}; watch it with `lf babysit {m}`, or use `lf merge --wait` to get MERGED / NOT MERGED");
     Ok(0)
@@ -1045,6 +1070,7 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
             if p(&wt).is_dir() {
                 git(&ctx.repo, &["worktree", "remove", "--force", &wt])?;
             }
+            prune_parents(ctx, p(&wt));
             git(&ctx.repo, &["worktree", "prune"])?;
             if branch_exists(&ctx.repo, f) {
                 git(&ctx.repo, &["branch", "-D", f])?;
@@ -1151,6 +1177,7 @@ pub fn cleanup_worker(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if wt.is_dir() {
         git(&ctx.repo, &["worktree", "remove", "--force", &wts])?;
     }
+    prune_parents(ctx, &wt);
     git(&ctx.repo, &["worktree", "prune"])?;
     // -D: "merged" was checked against the base above; -d would check against whatever the main checkout has out
     if branch_exists(&ctx.repo, b) {
@@ -1158,9 +1185,10 @@ pub fn cleanup_worker(ctx: &Ctx, a: &[String]) -> Res<i32> {
     }
     // A branch that needed more than one review is where a lesson for the next worker usually is.
     let rounds = sget(ctx, b, "rounds").parse::<i64>().unwrap_or(0);
+    let told = sget(ctx, b, "lesson_told") == "1";
     state::del(&ctx.state_file, b)?;
     println!("cleaned up {b} ({n})");
-    if rounds > 1 && !abandon {
+    if rounds > 1 && !abandon && !told {
         println!("{}", crate::lessons::reminder(ctx, &format!("{b} took {rounds} review rounds")));
     }
     Ok(0)
@@ -1308,7 +1336,8 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     let (place, wts, repo) = (format!("{} / ", ctx.proj), format!("{}/", ctx.wt_root.display()), show(&ctx.repo));
     for t in ls["terminals"].as_array().into_iter().flatten() {
         let (location, cwd) = (text(t, "where"), text(t, "cwd"));
-        let ours = if location.is_empty() { cwd.starts_with(&repo) } else { location.starts_with(&place) || cwd.starts_with(&wts) };
+        // A worker is in its worktree, not under the repository; without the app it has no place label either.
+        let ours = cwd.starts_with(&wts) || label_of(t, "lexa.project") == ctx.proj || if location.is_empty() { cwd.starts_with(&repo) } else { location.starts_with(&place) };
         if ours {
             let state = t["status"]["state"].as_str().or(t["status"].as_str()).unwrap_or("-");
             let name = Some(text(t, "name")).filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into());

@@ -775,6 +775,22 @@ class TaskTests(unittest.TestCase):
         r=self.call(ok=False,env=dead,cmd='restart-dev');self.assertIn('the dev server fixture-dev ended right after it started',r.stderr)
         # Once they run, the same commands succeed, and a team that is already up is not checked again.
         self.call(cmd='restart-dev');self.call(cmd='team-up');self.call(env=dead,cmd='team-up')
+    def test_a_branch_with_a_slash_keeps_its_rounds_and_leaves_no_folder_behind(self):
+        b='feat/tags';t=self.launch(self.cli('add','--branch',b,'--name','w-tags','--brief',self.brief,'--owns','a.txt')['id'])
+        self.assertIn('w-tags',self.call(cmd='status').stdout.split('== Branches in work')[0])   # a worker without a place label is still a project terminal
+        head=self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call(b,cmd='review-ok');self.call(b,cmd='review')
+        report=self.local/'reviews/review-feat/tags.md';report.parent.mkdir(parents=True,exist_ok=True);report.write_text(b+'@'+head+': CHANGES REQUESTED — fixture\n')
+        run=self.calls('run')[-1];reviewer=run[run.index('--name')+1];self.assertEqual(reviewer,'fixture-review-feat-tags-'+reviewer[-6:]);self.term(reviewer,status='done')
+        self.change(t,body='fixed\n');self.assertIn('Review rounds so far: 1, 1 asked for changes',self.calls('send')[-1][-1] if self.report_as(t,'ready_for_review') else '')
+        self.term(t['terminal'],status='idle');out=self.call(b,'the format is settled',cmd='review-ok').stdout;self.assertNotIn('earlier note',out)
+        self.call(b,cmd='review');task=self.calls('run')[-1][-1];self.assertIn('This is review round 2',task);self.assertIn('reviews/review-feat/tags.'+head+'.md',task)
+        wt=Path(t['worktree']);self.assertEqual(wt.parent.name,'feat');self.call('--abandon',b,'w-tags',cmd='cleanup-worker');self.assertFalse(wt.parent.exists())
+    def test_review_ok_says_that_earlier_notes_stay(self):
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        self.call('feature','rounding is half-even',cmd='review-ok');self.call('feature',cmd='review');self.write_review(t,'CHANGES REQUESTED');self.term('fixture-review-feature',status='done')
+        self.change(t,body='fixed\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        self.assertIn("your 1 earlier note(s) for this branch stay in every reviewer's task",self.call('feature',cmd='review-ok').stdout)
+        self.call('feature',cmd='review');self.assertIn('- round 1: rounding is half-even',self.calls('run')[-1][-1])
     def test_a_reviewer_whose_program_ends_at_start_is_not_a_started_review(self):
         t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok')
         dead={'HC_NEW_STATE':'finished','HC_NEW_SCREEN':'Error loading config.toml: invalid transport\n','LEXA_FLOW_TEST_FAST':'1'}
@@ -1075,6 +1091,7 @@ class TaskTests(unittest.TestCase):
         self.term('fixture-merger',state='finished');r=self.run_cmd('merge','--wait','feature');self.assertNotEqual(r.returncode,0)
     def test_a_merge_with_wait_waits_its_turn_and_a_dirty_base_checkout_is_refused_before_the_merger_is_asked(self):
         t=self.launch(self.add());self.change(t);self.approve(t);self.call(cmd='team-up');self.term('fixture-merger',status='idle')
+        state=self.local/'state.json';data=json.loads(state.read_text());data['feature']['rounds']='2';state.write_text(json.dumps(data))
         # An untracked file in the checkout the merge goes into: the merger would refuse, so lf says it first.
         (self.repo/'stray.txt').write_text('left by someone\n')
         r=self.run_cmd('merge','feature');self.assertEqual(r.returncode,1);self.assertIn('has uncommitted or untracked files, and the merger does not merge into it then:\n?? stray.txt',r.stderr)
@@ -1089,6 +1106,9 @@ class TaskTests(unittest.TestCase):
         self.assertIsNone(p.poll(),'merge --wait must wait for a busy merger');self.assertFalse([c for c in self.calls('send') if 'Command: merge' in c[2]])
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks OK\n')
         out,_=p.communicate(timeout=30);self.assertIn('waiting: fixture-merger is still working',out);self.assertTrue([c for c in self.calls('send') if 'Command: merge' in c[2]])
+        # The lesson is asked for here, while the tasks that wait for this one have not started; cleanup does not ask again.
+        self.assertIn('lessons: feature took 2 review rounds (add it before `lf task accept`',out)
+        self.call('accept',t['id']);self.assertNotIn('lessons:',self.call('feature','w-feature',cmd='cleanup-worker').stdout)
     def test_cleanup_refuses_the_wrong_terminal_dirty_work_and_env_values_never_leak(self):
         (self.repo/'.gitignore').write_text('.env\n');self.git('add','.gitignore');self.git('-c','commit.gpgsign=false','commit','-qm','ignore env')
         (self.repo/'.env').write_text('TOKEN=main-secret\n')
