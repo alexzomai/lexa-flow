@@ -804,9 +804,40 @@ fn merger_ready(ctx: &Ctx) -> Res<String> {
         bail!("{m} is not live (lf team-up starts it)");
     }
     if status(&m) == "working" {
-        bail!("{m} is busy");
+        bail!("{m} is busy with another merge: wait for it (lf babysit {m}) and run this again, or use --wait, which waits its turn");
     }
     Ok(m)
+}
+/// The merger takes one merge at a time. A `--wait` merge waits its turn behind the others: the lock
+/// is held until this command ends, and a merger that is still working is waited for.
+fn merger_turn(ctx: &Ctx) -> Res<std::fs::File> {
+    let path = ctx.task_home.join("merger.lock");
+    let queue = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    if queue.try_lock().is_err() {
+        println!("waiting: another merge is with the merger; this one is next");
+        queue.lock()?;
+    }
+    let m = ctx.merger();
+    let mut told = false;
+    for _ in 0..360 {
+        if !live(&m) || status(&m) != "working" {
+            break;
+        }
+        if !told {
+            println!("waiting: {m} is still working");
+            told = true;
+        }
+        sleep(5);
+    }
+    Ok(queue)
+}
+/// The merger merges only into a clean checkout of the base: said here, before it is asked.
+fn clean_target(what: &str, wt: &str, base: &str) -> Res<()> {
+    let d = dirty(p(wt));
+    if !d.is_empty() {
+        bail!("not merging {what}: {wt} (the checkout of {base}) has uncommitted or untracked files, and the merger does not merge into it then:\n{d}\nCommit them on {base}, ignore them or remove them, then run this again.");
+    }
+    Ok(())
 }
 /// Hand an approved branch to the merger, with a fresh merger context.
 /// Refuses unless the verdict is APPROVED for the current HEAD. The merger replies MERGED <hash> or NOT MERGED — <reason>.
@@ -863,12 +894,14 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if code != 0 {
         bail!("not merging {b}: {line}");
     }
-    let m = merger_ready(ctx)?;
     let base = base_of(ctx, b);
     let twt = target_wt(ctx, &base);
     if twt.is_empty() || !p(&twt).is_dir() {
         bail!("no checkout of {base} to merge {b} into (lf feature list)");
     }
+    let _turn = if wait { Some(merger_turn(ctx)?) } else { None };
+    let m = merger_ready(ctx)?;
+    clean_target(b, &twt, &base)?;
     Reg::new(ctx)?.phase(b, "merging", &[])?;
     let rules = render(ctx, "merger.md", &[("BASE", &base), ("TARGET_WT", &twt)])?;
     reset(&m, &ctx.merger_reset);
@@ -978,6 +1011,7 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
             if let Err(e) = reg.feature_check(&reg.read()?, f) {
                 bail!("not merging {f}: NOT READY — {}", e.msg);
             }
+            let _turn = if wait { Some(merger_turn(ctx)?) } else { None };
             let m = merger_ready(ctx)?;
             let rules = render(ctx, "merger.md", &[])?;
             reset(&m, &ctx.merger_reset);

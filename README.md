@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://docs.anthropic.com/en/docs/claude-code/skills"><img alt="Claude Code skill" src="https://img.shields.io/badge/Claude%20Code-skill-D97757?style=flat-square"></a>
-  <a href="https://herdr.app"><img alt="Runs on Herdr" src="https://img.shields.io/badge/runs%20on-Herdr-111111?style=flat-square"></a>
+  <a href="https://herdr.dev/"><img alt="Runs on Herdr" src="https://img.shields.io/badge/runs%20on-Herdr-111111?style=flat-square"></a>
   <a href="https://github.com/Fission-AI/OpenSpec"><img alt="OpenSpec ready" src="https://img.shields.io/badge/OpenSpec-ready-2EA44F?style=flat-square"></a>
   <img alt="macOS | Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?style=flat-square">
   <img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
@@ -102,7 +102,7 @@ To update, run `cargo install` again; the skills stay as they are.
 
 | Tool | Used for |
 | --- | --- |
-| [Herdr](https://herdr.app) with `hc` (herdr-core) | terminals, panes, spaces |
+| [Herdr](https://herdr.dev/) with `hc` (herdr-core) | terminals, panes, spaces |
 | [`claude`](https://docs.anthropic.com/en/docs/claude-code) | boss, workers, merger |
 | [`codex`](https://github.com/openai/codex) | reviewers |
 | `git`, `bash` | worktrees; the per-project config is a bash file |

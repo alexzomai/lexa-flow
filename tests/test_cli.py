@@ -107,6 +107,8 @@ class TaskTests(unittest.TestCase):
         self.git('init','-q','-b','main')
         for name in ['a.txt','b.txt','c.txt']:(self.repo/name).write_text('base\n')
         self.git('add','.');self.git('-c','commit.gpgsign=false','commit','-qm','base')
+        # The fixture does not commit its .lexa-flow/ after every config change; git is told to overlook it, so the main checkout is clean.
+        (self.repo/'.git/info').mkdir(exist_ok=True);(self.repo/'.git/info/exclude').write_text('/.lexa-f*/\n')
         # The project's config lives in the repository and is approved, as after the Boss's own edit.
         self.conf=Conf(self);self.conf.write_text('WORKER_CMD=(fixture-worker --model fixture)\nMERGER_RESET=""\nWORKER_PORTS=4100-4120\nPREFIX=fixture-\n')
         self.local=self.repo/'.lexa-flow/local'
@@ -261,7 +263,7 @@ class TaskTests(unittest.TestCase):
         wt=self.orphan();head=self.git('rev-parse','HEAD',where=wt);(wt/'a.txt').write_text('unfinished\n')
         r=self.call('adopt','orphan','--worktree',wt,'--owns','a.txt','--brief',self.brief);t=json.loads(r.stdout)
         self.assertEqual((t['state'],t['branch'],t['owner'],t['owns'],t['worktree']),('lost','orphan','boss',['a.txt'],str(wt)))
-        self.assertIn(int(t['port']),range(4100,4121));self.assertIn('adopted_orphan',[e['kind'] for e in t['history']])
+        self.assertIn(int(t['port']),range(4100,4121));self.assertIn('adopted_orphan',[e['kind'] for e in self.task(t['id'])['history']]);self.assertNotIn('history',t);self.assertGreater(t['events'],0)
         self.assertIn('lf task resume '+t['id'],r.stderr);self.assertFalse(self.calls('run'))
         # Unmerged work keeps its files: another task on them waits, and recovery leaves the record alone.
         other=self.add('other','a.txt');self.cli('start',other);self.assertEqual(self.task(other)['state'],'queued');self.assertFalse(self.calls('run'))
@@ -501,6 +503,7 @@ class TaskTests(unittest.TestCase):
         r=run('install-skill','claude');self.assertEqual(r.returncode,0,r.stderr);self.assertEqual((self.home/'.claude/skills/lexa-flow/SKILL.md').read_text(),stub)
         self.assertNotEqual(run('install-skill').returncode,0)  # outside a repository there is no project to install into
     def test_skill_is_installed_into_one_project_without_touching_its_history(self):
+        (self.repo/'.git/info/exclude').write_text('')   # here git sees .lexa-flow/, as in a real project
         r=self.call(cmd='install-skill');self.assertIn('other projects are not affected',r.stdout)
         skill=self.repo/'.claude/skills/lexa-flow/SKILL.md';self.assertIn('lf playbook',skill.read_text())
         self.assertFalse((self.home/'.claude/skills').exists());self.assertEqual(self.git('status','--porcelain'),'?? .lexa-flow/')   # the project's config, not the skill
@@ -884,6 +887,7 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(new.returncode,0);self.assertIn('REVIEW APPROVED feature@abc',out);self.assertNotIn('replaced',out)   # the newest one reports as usual
         r=subprocess.run([BIN,'babysit','--help'],cwd=self.root,env=self.env,text=True,capture_output=True);self.assertIn('One babysit per agent',r.stdout)
     def test_project_files_live_in_the_repository(self):
+        (self.repo/'.git/info/exclude').write_text('')   # here git sees .lexa-flow/, as in a real project
         del self.env['FB_TASK_HOME'];t=self.launch(self.add());home=self.repo/'.lexa-flow'
         for f in ['config.env','local/state.json','local/tasks/tasks.json','local/reviews','local/.gitignore']:self.assertTrue((home/f).exists(),f)
         for old in ['.cache/lexa-flow','.local/share/lexa-flow','.config/lexa-flow/fixture.env']:self.assertFalse((self.home/old).exists(),old)   # nothing of the project is kept in the home folder
@@ -1069,6 +1073,22 @@ class TaskTests(unittest.TestCase):
         self.call(cmd='team-up');r=self.run_cmd('merge','feature');self.assertNotEqual(r.returncode,0);self.assertIn('is busy',r.stderr)
         self.assertEqual(self.task(t['id'])['state'],'approved');self.assertFalse(self.calls('send') and any('Command: merge' in c[2] for c in self.calls('send')))
         self.term('fixture-merger',state='finished');r=self.run_cmd('merge','--wait','feature');self.assertNotEqual(r.returncode,0)
+    def test_a_merge_with_wait_waits_its_turn_and_a_dirty_base_checkout_is_refused_before_the_merger_is_asked(self):
+        t=self.launch(self.add());self.change(t);self.approve(t);self.call(cmd='team-up');self.term('fixture-merger',status='idle')
+        # An untracked file in the checkout the merge goes into: the merger would refuse, so lf says it first.
+        (self.repo/'stray.txt').write_text('left by someone\n')
+        r=self.run_cmd('merge','feature');self.assertEqual(r.returncode,1);self.assertIn('has uncommitted or untracked files, and the merger does not merge into it then:\n?? stray.txt',r.stderr)
+        self.assertEqual(self.task(t['id'])['state'],'approved');self.assertFalse([c for c in self.calls('send') if 'Command: merge' in c[2]])
+        (self.repo/'stray.txt').unlink()
+        # The merger is busy with another merge: --wait waits for it instead of refusing.
+        self.term('fixture-merger',status='working')
+        p=subprocess.Popen([BIN,'merge','--wait','feature'],cwd=self.repo,env=self.env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        for _ in range(100):
+            time.sleep(0.05)
+            if p.poll() is not None:break
+        self.assertIsNone(p.poll(),'merge --wait must wait for a busy merger');self.assertFalse([c for c in self.calls('send') if 'Command: merge' in c[2]])
+        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks OK\n')
+        out,_=p.communicate(timeout=30);self.assertIn('waiting: fixture-merger is still working',out);self.assertTrue([c for c in self.calls('send') if 'Command: merge' in c[2]])
     def test_cleanup_refuses_the_wrong_terminal_dirty_work_and_env_values_never_leak(self):
         (self.repo/'.gitignore').write_text('.env\n');self.git('add','.gitignore');self.git('-c','commit.gpgsign=false','commit','-qm','ignore env')
         (self.repo/'.env').write_text('TOKEN=main-secret\n')

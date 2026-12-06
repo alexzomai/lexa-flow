@@ -52,7 +52,7 @@ Boss. A feature too big for one review is built as small slices on an integratio
   list     JSON: every feature, its slices with state and size, and READY / NOT READY with the reason.
            `worktree` is null once the integration worktree is gone (after cleanup).
   check    prints `READY — …` (exit 0) or `NOT READY — <reason>` (exit 1). Ready means: at least one merged
-           slice, none unfinished, clean integration worktree.
+           slice, none unfinished, clean integration worktree, and a clean main checkout (where it is merged).
   merge    sends a READY feature to the merger: <feature> -> BASE. No second review of the whole diff.
            --wait (run it in the background) waits for the merger to finish, checks included, and prints
            `MERGED: …` (exit 0) or `NOT MERGED — <reason>` (exit 1).
@@ -70,6 +70,8 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
             and `task start`) instead of the task. --owns are literal repo-relative paths (`.` = whole repo).
             --into makes it a slice of an open feature: forked from and merged into that branch.
   list, show  `worktree` is null for a finished task whose worktree is gone (after cleanup).
+            `history` (every event of the task) is printed by `show` only; the other commands
+            give its length as `events`.
   start     Boss. Prints a JSON list: the named task (launched, or left queued with the reason) and any
             other task this call launched. `schedule` lists every queued task with its reason; the other subcommands print one object, `list` a list of short entries without
             history, `show` the whole task.
@@ -154,11 +156,14 @@ forked: the worker merges the base in, then a new review); 4 CHANGES requested; 
 the current HEAD); 1 no such branch.",
         "merge" => "lf merge [--wait] <branch>
 Boss. Hands an approved branch to the merger with a fresh merger context. Refuses unless `verdict` is
-APPROVED for the current HEAD and the merger is live and idle. A slice is merged into its feature branch
-in that feature's integration worktree.
+APPROVED for the current HEAD, the merger is live and idle, and the checkout it merges into is clean
+(no uncommitted or untracked files: the merger refuses such a checkout, so this says it first).
+A slice is merged into its feature branch in that feature's integration worktree.
 --wait (run it in the background) waits until the merger has finished, its checks after the merge
 included, and then lets git decide: `MERGED: …` (exit 0, with the merger's own line and its checks) or
-`NOT MERGED — <reason>` (exit 1). Without it, watch the
+`NOT MERGED — <reason>` (exit 1). With --wait a merge also waits its turn: when the merger is busy, or
+another `merge --wait` is ahead, it starts after that one, so several approved branches can be handed
+over at once. Without it, watch the
 merger with `lf babysit <merger>`. After MERGED: `task accept`, then `cleanup-worker`.
 `lf feature merge --wait <feature>` works the same way.",
         "cleanup-worker" => "lf cleanup-worker [--abandon] <branch> [terminal-name]
