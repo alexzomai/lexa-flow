@@ -111,8 +111,12 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
             outside --owns (they are listed); when an unfinished task owns the same paths or the port.
             A branch without a worktree gets one first: git worktree add <path> <branch>.
             The worker's terminal is --name (default w-<branch>); `task scope <ID> --owns ...` changes the paths later.
-  brief     Boss. Replaces the brief of a task that has not started (todo or queued). A started worker
-            already has its brief: send it the change with `lf send`.
+  brief     Boss. Replaces the brief of a task that is not finished. For a task that has not started
+            that is all. A started worker began with the earlier text and is not told (the answer
+            has a `note` then): say what changed with `lf send`; the reviewer of a slice and a
+            resumed worker read the new brief.
+  scope     Boss. Replaces the whole list of owned paths (name the ones to keep too). Refused when the
+            new list overlaps another active task.
   cancel    Boss. Metadata only; refuses while the worker or its reviewer is live. Tasks that depended
             on it never start: the answer lists them (`dependants`); cancel them too or `depend` them.
   depend    Boss. Replaces what a task that has not started (todo or queued) waits for: --on ID...

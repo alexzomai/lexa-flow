@@ -109,7 +109,7 @@ Tell the user the slice list in a few lines when you start; ask only if the cut 
 
 **Keeping slices small.**
 
-- A finding or a clarification for a slice that has not started yet goes into its brief: `lf task brief <ID> --file <new-brief.md>`. A started worker gets it with `lf send`.
+- A finding or a clarification for a slice that has not started yet goes into its brief: `lf task brief <ID> --file <new-brief.md>`. When the plan changes for a worker that already started, do both: `lf task brief` (the reviewer of the slice reads the registry's brief) and `lf send <worker> "<what changed>"` (the worker is not told otherwise).
 
 - Every ready report carries `Size: N changed lines in M files`, and `OVER MAX_SLICE_LINES` when it is too big. The line says by how many percent. It is a warning, not a gate: on a small overshoot of finished work allow the review; otherwise have the worker finish the part that stands by itself and move the rest into a new slice.
 - A review finding outside the slice's brief (the reviewer lists those under "Outside this slice") never grows that slice. Add a slice for it, or pass it to the slice it belongs to with `lf send`.

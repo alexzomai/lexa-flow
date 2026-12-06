@@ -1001,13 +1001,24 @@ impl<'a> Reg<'a> {
         let id = self.find(&data, key)?;
         let task = data["tasks"][id.as_str()].clone();
         self.actor(&task, false)?;
-        if !["todo", "queued"].contains(&st(&task)) {
-            bail!("{id} is {}: its worker already has the brief. Send the change with `lf send {} <text>` instead", st(&task), text(&task, "worker"));
+        if is(&task, FINAL) {
+            bail!("{id} is {}: its brief is history now", st(&task));
         }
+        let started = !["todo", "queued"].contains(&st(&task));
         atomic_write(p(&text(&task, "brief")), body.as_bytes())?;
-        Self::event(&mut data["tasks"][id.as_str()], "brief_changed", json!({}));
+        Self::event(&mut data["tasks"][id.as_str()], "brief_changed", json!({"started": started}));
         self.save(&data)?;
-        Ok(json!({"id": id, "brief": task["brief"]}))
+        let mut result = json!({"id": id, "brief": task["brief"]});
+        if started {
+            // The registry's copy is what a slice's reviewer and a resumed worker read; the worker in
+            // the terminal began with the earlier text and nothing here interrupts it.
+            result["note"] = json!(format!(
+                "{id} is {}: its worker began with the earlier brief and was not told. Say what changed: lf send {} \"…\" (and in the note of the next `lf review-ok`). The reviewer of a slice and a resumed worker read the new brief.",
+                st(&task),
+                text(&task, "worker")
+            ));
+        }
+        Ok(result)
     }
     pub fn change_scope(&self, key: &str, owned: &[String]) -> Res<Value> {
         let mut owned = scopes(owned)?;
