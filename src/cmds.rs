@@ -957,11 +957,19 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
 /// Stops the standing team (merger, dev server). Workers are not touched: they have cleanup-worker.
 pub fn team_down(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let force = a.iter().any(|x| x == "--force");
+    let keep_dev = a.iter().any(|x| x == "--keep-dev");
+    if let Some(other) = a.iter().find(|x| !["--force", "--keep-dev"].contains(&x.as_str())) {
+        bail!("unknown argument {other}\nusage: lf team-down [--force] [--keep-dev]");
+    }
     let m = ctx.merger();
     if live(&m) && status(&m) == "working" && !force {
         bail!("{m} is working (a merge may be running): wait for it, or pass --force");
     }
     for name in [m.as_str(), ctx.dev_name.as_str()] {
+        if keep_dev && name == ctx.dev_name {
+            println!("{name}: kept (--keep-dev); `lf team-down` removes it");
+            continue;
+        }
         if hc_get(name).is_none() {
             println!("{name}: not there");
             continue;
@@ -1260,7 +1268,7 @@ pub fn team_up(ctx: &Ctx, _: &[String]) -> Res<i32> {
         }
         if dev_fresh {
             ended.extend(ended_at_start(&dev).map(|said| {
-                format!("the dev server {} ended right after it started (DEV_CMD, port {}).\n{said}\nWhen the port was busy, see what holds it; then `lf restart-dev`.", ctx.dev_name, ctx.dev_port)
+                format!("the dev server {} ended right after it started (DEV_CMD, port {}).\n{said}\nWhen the port was busy, see what holds it (ss -ltnp). A program that is not this project's stays: give this project's server another port in {} (DEV_PORT, DEV_URL and the port inside DEV_CMD, all three; then `lf trust`) and run `lf restart-dev`.", ctx.dev_name, ctx.dev_port, ctx.home_dir.join("local/config.env").display())
             }));
         }
     }
@@ -1310,7 +1318,7 @@ pub fn restart_dev(ctx: &Ctx, _: &[String]) -> Res<i32> {
     println!("{}: {} -> {new}", ctx.dev_name, if old.is_empty() { "-" } else { &old });
     sleep(2);
     if let Some(said) = ended_at_start(&new) {
-        bail!("the dev server {} ended right after it started (DEV_CMD, port {}).\n{said}\nWhen the port was busy, see what holds it; then `lf restart-dev` again.", ctx.dev_name, ctx.dev_port);
+        bail!("the dev server {} ended right after it started (DEV_CMD, port {}).\n{said}\nWhen the port was busy, see what holds it (ss -ltnp). A program that is not this project's stays: give this project's server another port in {} (DEV_PORT, DEV_URL and the port inside DEV_CMD, all three; then `lf trust`) and run `lf restart-dev` again.", ctx.dev_name, ctx.dev_port, ctx.home_dir.join("local/config.env").display());
     }
     Ok(0)
 }

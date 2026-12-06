@@ -234,6 +234,10 @@ class TaskTests(unittest.TestCase):
         conf.write_text(base+'REVIEWER_CMD=(no-such-reviewer --flag)\nMERGER_CMD=(./tools/merger.sh)\n');out=self.call(cmd='status').stdout
         self.assertIn('warning: REVIEWER_CMD starts `no-such-reviewer`, which is not on PATH',out);self.assertIn('warning: MERGER_CMD starts `./tools/merger.sh`, which is not a file in the main checkout',out)
         self.assertNotIn('WORKER_CMD starts',out)
+    def test_an_empty_copy_list_copies_nothing_and_a_missing_one_keeps_the_default(self):
+        (self.repo/'.env').write_text('SECRET=fixture\n');(self.repo/'.git/info/exclude').write_text('/.lexa-f*/\n/.env\n')
+        t=self.launch(self.add());self.assertTrue((Path(t['worktree'])/'.env').is_file())
+        self.conf.write_text(self.conf.read_text()+'COPY=()\n');t=self.launch(self.add('second','b.txt'));self.assertFalse((Path(t['worktree'])/'.env').exists())
     def test_a_boss_that_replaces_a_lost_one_takes_its_tasks_over(self):
         t=self.launch(self.add());waiting=self.add('later','b.txt',deps=[t['id']]);self.cli('start',waiting);self.change(t)
         db=self.db();db['boss2']={'address':'boss2','name':'boss2','state':'live','status':{'state':'idle','app':'claude'},'labels':{}};self.db(db)
@@ -811,6 +815,14 @@ class TaskTests(unittest.TestCase):
         r=self.call(ok=False,env=dead,cmd='restart-dev');self.assertIn('the dev server fixture-dev ended right after it started',r.stderr)
         # Once they run, the same commands succeed, and a team that is already up is not checked again.
         self.call(cmd='restart-dev');self.call(cmd='team-up');self.call(env=dead,cmd='team-up')
+        self.assertIn('local/config.env (DEV_PORT, DEV_URL and the port inside DEV_CMD',r.stderr)
+        # team-down can leave the dev server for the user to look at.
+        names=lambda:[v.get('name') for v in self.db().values() if v.get('state')=='live']
+        r=self.call('--keep',cmd='team-down',ok=False);self.assertEqual(r.returncode,1);self.assertIn('unknown argument --keep',r.stderr);self.assertIn('fixture-merger',names())
+        self.term('fixture-merger',status='idle')
+        out=self.call('--keep-dev',cmd='team-down').stdout;self.assertIn('fixture-merger: stopped and removed',out);self.assertIn('fixture-dev: kept (--keep-dev)',out)
+        self.assertIn('fixture-dev',names());self.assertNotIn('fixture-merger',names())
+        self.assertIn('fixture-dev: stopped and removed',self.call(cmd='team-down').stdout);self.assertNotIn('fixture-dev',names())
     def test_a_branch_with_a_slash_keeps_its_rounds_and_leaves_no_folder_behind(self):
         b='feat/tags';t=self.launch(self.cli('add','--branch',b,'--name','w-tags','--brief',self.brief,'--owns','a.txt')['id'])
         self.assertIn('w-tags',self.call(cmd='status').stdout.split('== Branches in work')[0])   # a worker without a place label is still a project terminal

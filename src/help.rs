@@ -18,9 +18,10 @@ Boss. Starts the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab) in the 
 Live terminals are left alone, so it is safe to rerun; a recreated one takes the old one's place.
 A merger or a dev server whose program ends right after it starts (a busy port, a wrong option) is an
 error, exit code 1, with what it printed; `lf restart-dev` checks the dev server the same way.",
-        "team-down" => "lf team-down [--force]
+        "team-down" => "lf team-down [--force] [--keep-dev]
 Boss, when the work is finished and the terminals should go. Stops and removes the merger and the dev
 server; `team-up` starts them again. Refuses while the merger is working, unless --force.
+--keep-dev removes only the merger and leaves the dev server showing the result.
 Workers are not touched (cleanup-worker); the watchdog is stopped with `lf watch --stop`.",
         "restart-dev" => "lf restart-dev
 Boss. Restarts the DEV_CMD dev server in the same place in the layout (after a merge into BASE).",
