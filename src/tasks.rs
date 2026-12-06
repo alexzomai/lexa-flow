@@ -1291,6 +1291,14 @@ impl Args {
             if valued.contains(&x.as_str()) {
                 let Some(v) = it.next() else { bail!("{x} needs a value") };
                 a.options.push((x.clone(), v.clone()));
+                // `--owns a b` names two paths, as the usage line `--owns PATH...` reads; without this
+                // the second one was dropped without a word.
+                if LISTS.contains(&x.as_str()) {
+                    while let Some(more) = it.clone().next().filter(|m| !m.starts_with("--")) {
+                        a.options.push((x.clone(), more.clone()));
+                        it.next();
+                    }
+                }
             } else if flags.contains(&x.as_str()) {
                 a.flags.push(x.clone());
             } else if x.starts_with("--") {
@@ -1315,6 +1323,8 @@ impl Args {
     }
 }
 
+/// Options that take one value or several: `--owns a b` and `--owns a --owns b` are the same.
+const LISTS: &[&str] = &["--owns", "--depends-on", "--on"];
 const USAGE: &str = "usage: lf task add --branch B --name N --brief FILE --owns PATH... [--into FEATURE] [--depends-on ID...] [--owner T]
        lf task list | features | schedule | recover [--apply] | takeover | deliver [--retry-uncertain]
        lf task show|start|resume|accept|cancel <ID>
@@ -1368,9 +1378,7 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
         }
         "scope" => r.change_scope(a.pos(0, "ID")?, &a.all("--owns"))?,
         "depend" => {
-            // `--on T0001 T0002` and `--on T0001 --on T0002` both name two.
-            let on: Vec<String> = a.all("--on").into_iter().chain(a.positional.iter().skip(1).cloned()).collect();
-            let result = r.change_deps(a.pos(0, "ID")?, &on, a.flags.iter().any(|f| f == "--on-nothing"))?;
+            let result = r.change_deps(a.pos(0, "ID")?, &a.all("--on"), a.flags.iter().any(|f| f == "--on-nothing"))?;
             // A queued task whose last obstacle this was starts now, like after `accept`.
             let mut result = result;
             result["queue"] = r.schedule(None)?;

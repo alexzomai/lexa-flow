@@ -575,6 +575,11 @@ class TaskTests(unittest.TestCase):
         out=self.call('feature',cmd='review-ok').stdout;self.assertIn('round 1',out);self.assertIn('lf babysit w-feature',out);self.call('feature',cmd='review')
         head=self.git('rev-parse','HEAD',where=t['worktree']);(self.local/'reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
         r=self.call('feature',cmd='review-ok',ok=False);self.assertEqual(r.returncode,3);self.assertIn('round 2',r.stderr)
+    def test_several_values_after_one_option_are_all_taken(self):
+        a=self.add('one');b=self.add('two','b.txt')
+        t=self.cli('add','--branch','three','--name','w-three','--owns','c.txt','d/','--depends-on',a,b,'--brief',self.brief)
+        self.assertEqual(t['owns'],['c.txt','d']);self.assertEqual(t['depends_on'],[a,b])
+        self.assertEqual(self.cli('scope',t['id'],'--owns','c.txt','e.txt','--owns','f.txt')['owns'],['c.txt','e.txt','f.txt'])
     def test_a_brief_can_be_replaced_until_the_task_is_finished(self):
         a=self.add('one');b=self.add('two','b.txt',[a]);new=self.root/'new.md';new.write_text('Clearer brief.')
         self.cli('brief',b,'--file',new);self.assertEqual(Path(self.task(b)['brief']).read_text(),'Clearer brief.')
