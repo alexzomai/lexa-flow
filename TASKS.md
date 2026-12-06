@@ -131,8 +131,8 @@ An explicit resume keeps the original worktree, branch, commits, dirty files and
 
 `lf task cancel <ID>` is metadata-only. It never kills or deletes anything and refuses while a worker/reviewer is live or a merge is underway. Finish/stop work using the existing authorized cleanup workflow first; destructive `lf cleanup-worker --abandon` still requires the user's consent. Cancellation does not satisfy dependencies.
 
-`lf task brief <ID> --file <brief.md>` replaces the brief of a task that has not started (todo or queued); a started worker already has its copy.
+`lf task brief <ID> --file <brief.md>` replaces the brief of a task that is not finished. A worker that already started is not told (the answer says so in `note`): send it what changed with `lf send`. The registry's copy is what the reviewer of a slice and a resumed worker read, so keep it true when the plan changes.
 
 `lf task depend <ID> --on <ID>...` (or `--on-nothing`) replaces the dependencies of a task that has not started, when the order of the work changed; it refuses a dependency that merges into another branch, a cancelled one and a circle, and then dispatches the queue like `accept` does. A cancelled dependency is never satisfied: `lf task cancel` lists the tasks that depended on it (`dependants`), for you to cancel or to `depend` again.
 
-`lf task scope <ID> --owns <path> ...` is an explicit coordinator-only scope correction; it refuses a new conflict with another active task. It does not authorize changing another task's files.
+`lf task scope <ID> --owns <path> ...` is an explicit coordinator-only scope correction that replaces the whole list of owned paths (name the ones to keep too); it refuses a new conflict with another active task. It does not authorize changing another task's files.

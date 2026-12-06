@@ -575,10 +575,15 @@ class TaskTests(unittest.TestCase):
         out=self.call('feature',cmd='review-ok').stdout;self.assertIn('round 1',out);self.assertIn('lf babysit w-feature',out);self.call('feature',cmd='review')
         head=self.git('rev-parse','HEAD',where=t['worktree']);(self.local/'reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
         r=self.call('feature',cmd='review-ok',ok=False);self.assertEqual(r.returncode,3);self.assertIn('round 2',r.stderr)
-    def test_brief_of_an_unstarted_task_can_be_replaced(self):
+    def test_a_brief_can_be_replaced_until_the_task_is_finished(self):
         a=self.add('one');b=self.add('two','b.txt',[a]);new=self.root/'new.md';new.write_text('Clearer brief.')
         self.cli('brief',b,'--file',new);self.assertEqual(Path(self.task(b)['brief']).read_text(),'Clearer brief.')
-        self.launch(a);r=self.call('brief',a,'--file',new,ok=False);self.assertIn('lf send',r.stderr)
+        self.assertNotIn('note',self.cli('brief',b,'--file',new))
+        # A started task: the registry's copy changes (reviewers read it), the worker is not told, and the answer says so.
+        t=self.launch(a);new.write_text('The plan changed.');sends=len(self.calls('send'));r=self.cli('brief',a,'--file',new)
+        self.assertIn(a+' is working: its worker began with the earlier brief and was not told',r['note']);self.assertIn('lf send w-one',r['note'])
+        self.assertEqual(Path(self.task(a)['brief']).read_text(),'The plan changed.');self.assertEqual(len(self.calls('send')),sends);self.assertEqual(self.task(a)['history'][-1]['kind'],'brief_changed')
+        self.cli('cancel',b);r=self.call('brief',b,'--file',new,ok=False);self.assertEqual(r.returncode,1);self.assertIn(b+' is cancelled: its brief is history now',r.stderr)
     def test_role_names_work_with_and_without_the_suffix(self):
         for name in ['slice-worker','slice-worker.md','boss']:
             self.assertEqual(subprocess.run([BIN,'roles',name],env=self.env,capture_output=True).returncode,0,name)
