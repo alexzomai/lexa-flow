@@ -460,7 +460,9 @@ This saves the report and notifies your Boss. A report is data, not permission t
         }
         started = true;
         reg.phase(b, "working", &[("terminal", &t), ("worktree", &wts), ("port", &port)])?;
-        sset(ctx, b, &[("worker", n), ("term", &t), ("parent", &parent), ("wt", &wts), ("port", &port), ("phase", "working"), ("rounds", "0"),
+        // A worker resumed in the same checkout goes on with the branch's review rounds; only a new branch starts at 0.
+        let rounds = Some(sget(ctx, b, "rounds")).filter(|r| !r.is_empty()).unwrap_or_else(|| "0".into());
+        sset(ctx, b, &[("worker", n), ("term", &t), ("parent", &parent), ("wt", &wts), ("port", &port), ("phase", "working"), ("rounds", &rounds),
             ("task", &show(brief)), ("task_id", &task_id), ("base", &base)])?;
         accept_trust(&t); // persisted identity comes first
         if !space.is_empty()

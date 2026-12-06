@@ -219,6 +219,13 @@ class TaskTests(unittest.TestCase):
         self.cli('recover','--apply');self.assertEqual(self.task(t['id'])['state'],'lost');self.cli('resume',t['id'])
         n=self.task(t['id']);self.assertEqual(n['worktree'],t['worktree']);self.assertEqual(self.git('rev-parse','HEAD',where=n['worktree']),head)
         self.assertEqual((Path(n['worktree'])/'a.txt').read_text(),'unfinished\n');self.assertEqual(len(self.calls('run')),2)
+    def test_a_resumed_worker_goes_on_with_the_review_rounds_of_its_branch(self):
+        t=self.launch(self.add());head=self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        self.call('feature',cmd='review-ok');self.call('feature',cmd='review');(self.local/'reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — fixture\n')
+        self.finish_terminal(t);self.cli('recover','--apply');self.cli('resume',t['id']);n=self.task(t['id'])
+        self.assertEqual(json.loads((self.local/'state.json').read_text())['feature']['rounds'],'1')
+        # The next ready report still shows the round that was, and the next review is round 2.
+        self.change(n,body='fixed\n');self.report_as(n,'ready_for_review');self.assertIn('Review rounds so far: 1, 1 asked for changes',self.calls('send')[-1][-1])
     def test_ambiguous_launch_preserves_checkout_and_recovery_reattaches(self):
         key=self.add();self.call('start',key,env={'HC_EMPTY_RUN':'1'},ok=False);t=self.task(key)
         self.assertEqual(t['state'],'lost');self.assertTrue(Path(t['worktree']).is_dir());self.assertEqual(len(self.calls('run')),1)
