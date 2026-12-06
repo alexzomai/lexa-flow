@@ -9,7 +9,9 @@
 #        tests/docker/run.sh sh <command...>    run a command in the container, in the toy repo
 #        tests/docker/run.sh screen [name] [n]  an agent's screen (default: boss, 40 lines)
 #        tests/docker/run.sh skills             is the boss role offered in the toy project only? (asks a Claude in each project)
-#        tests/docker/run.sh result             what the run left behind: git log, tasks, features
+#        tests/docker/run.sh wait [minutes]     wait until the Boss wrote RESULT.md (default 45); keeps the token copies current
+#        tests/docker/run.sh sync               copy the host's current access tokens into the sandbox again
+#        tests/docker/run.sh result             what the run left behind: git log, tasks, features, review rounds, failed lf commands
 #        tests/docker/run.sh down               remove the container and its home (credentials included)
 #
 # Auth: the container gets a COPY of the host's Claude and Codex access tokens with the refresh
@@ -18,16 +20,54 @@
 # Models: LEXA_BOSS_MODEL / LEXA_WORKER_MODEL (explicit ids; defaults below).
 # LEXA_REVIEWER=claude makes the reviewer a Claude ($LEXA_BOSS_MODEL) instead of Codex.
 # LEXA_INSTALL=git installs the pushed version from GitHub (`cargo install --git`) instead of this checkout.
+# LEXA_SCENARIO=<name> uses tests/docker/scenarios/<name> instead of the toy project and the standard request,
+# in a sandbox of its own (container lexa-sb-<name>), so several scenarios can run side by side. A scenario has:
+#   project/     the files of the mock project        request.md  what the Boss is asked to do
+#   config.env   lines added to .lexa-flow/config.env  notes.md    the project's notes instead of the toy's
+#   setup.sh     run in the new repository after its first commit (other branches, a renamed base, ...)
+#   check.sh     the project's checks, for `result`
+#   In config.env, __WORKER_MODEL__, __BOSS_MODEL__ and __CODEX_MODEL__ (the newest gpt-<version>-sol) are filled in.
+# Every lf command of the run is kept in /home/agent/work/lf-trace.jsonl (LEXA_FLOW_TRACE); `result` lists the failed ones.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
-BOX=${LEXA_SANDBOX_DIR:-$HOME/.cache/lexa-flow-sandbox}
-NAME=${LEXA_SANDBOX_NAME:-lexa-sandbox}
+SCENARIO=${LEXA_SCENARIO:-}; SCN=
+if [ -n "$SCENARIO" ]; then
+  SCN=$SCENARIO; [ -d "$SCN" ] || SCN=$HERE/scenarios/$SCENARIO
+  [ -f "$SCN/request.md" ] || { echo "no scenario $SCENARIO: $SCN/request.md is missing" >&2; exit 1; }
+  SCENARIO=$(basename "$SCN")
+fi
+BOX=${LEXA_SANDBOX_DIR:-$HOME/.cache/lexa-flow-sandbox${SCENARIO:+-$SCENARIO}}
+NAME=${LEXA_SANDBOX_NAME:-${SCENARIO:+lexa-sb-$SCENARIO}}; NAME=${NAME:-lexa-sandbox}
+TRACE=/home/agent/work/lf-trace.jsonl
 BOSS_MODEL=${LEXA_BOSS_MODEL:-claude-opus-5-5}
 WORKER_MODEL=${LEXA_WORKER_MODEL:-claude-sonnet-5-5}
 TOY=/home/agent/work/toy
 OTHER=/home/agent/work/other   # a second project that must not get the boss role
 GIT_URL=https://github.com/alexzomai/lexa-flow
-inbox() { docker exec -u agent -w "$TOY" "$NAME" "$@"; }
+inbox() { docker exec -u agent -e LEXA_FLOW_TRACE=$TRACE -w "$TOY" "$NAME" "$@"; }
+# Access tokens only: a blank refresh token fails closed instead of rotating the host's.
+creds() {
+  python3 - "$BOX/home" <<'PY'
+import json, os, sys
+home = sys.argv[1]
+def save(path, data):
+    tmp = path + '.new'
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f: json.dump(data, f)
+    os.replace(tmp, path)
+d = json.load(open(os.path.expanduser('~/.claude/.credentials.json')))
+d['claudeAiOauth']['refreshToken'] = ''
+save(home + '/.claude/.credentials.json', d)
+d = json.load(open(os.path.expanduser('~/.codex/auth.json')))
+if isinstance(d.get('tokens'), dict): d['tokens']['refresh_token'] = ''
+save(home + '/.codex/auth.json', d)
+PY
+}
+# Copies again only when the host's login changed (it rotates its tokens every few hours, which revokes the copies).
+sync_creds() {
+  local stamp; stamp=$(stat -c %Y "$HOME/.claude/.credentials.json" "$HOME/.codex/auth.json" | tr '\n' ' ')
+  [ "$stamp" = "$(cat "$BOX/creds.stamp" 2>/dev/null)" ] && return 1
+  creds; echo "$stamp" > "$BOX/creds.stamp"
+}
 # Remove the sandbox home; anything Docker created there as root is removed through Docker.
 wipe() { rm -rf "$BOX" 2>/dev/null || { docker run --rm -u root -v "$BOX:/box" lexa-flow-sandbox:ubuntu sh -c 'rm -rf /box/* /box/.[!.]*' && rm -rf "$BOX"; }; }
 
@@ -37,26 +77,28 @@ up)
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   wipe; mkdir -p "$BOX/home"/{.claude,.codex,work}; chmod 700 "$BOX"
   hc_bin=$(readlink -f "$(command -v hc)"); claude_bin=$(readlink -f "$HOME/.local/bin/claude"); codex_bin=$(mise which codex 2>/dev/null || command -v codex)
-  # Access tokens only: a blank refresh token fails closed instead of rotating the host's.
+  sync_creds || true
   python3 - "$BOX/home" <<'PY'
 import json, os, sys
 home = sys.argv[1]
-def save(path, data):
-    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f: json.dump(data, f)
-d = json.load(open(os.path.expanduser('~/.claude/.credentials.json')))
-d['claudeAiOauth']['refreshToken'] = ''
-save(home + '/.claude/.credentials.json', d)
-d = json.load(open(os.path.expanduser('~/.codex/auth.json')))
-if isinstance(d.get('tokens'), dict): d['tokens']['refresh_token'] = ''
-save(home + '/.codex/auth.json', d)
 toy = '/home/agent/work/toy'
 trusted = {'hasTrustDialogAccepted': True, 'hasCompletedProjectOnboarding': True}
-save(home + '/.claude.json', {'hasCompletedOnboarding': True, 'bypassPermissionsModeAccepted': True, 'theme': 'dark',
-     'projects': {toy: trusted, '/home/agent/work/other': trusted}})
+with open(os.open(home + '/.claude.json', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+    json.dump({'hasCompletedOnboarding': True, 'bypassPermissionsModeAccepted': True, 'theme': 'dark',
+               'projects': {toy: trusted, '/home/agent/work/other': trusted}}, f)
 PY
   cp "$HOME/.codex/models_cache.json" "$BOX/home/.codex/" 2>/dev/null || true
   printf '[projects."%s"]\ntrust_level = "trusted"\n' "$TOY" > "$BOX/home/.codex/config.toml"
-  cp -r "$HERE/toy" "$BOX/home/work/toy"; cp "$HERE/request.md" "$BOX/home/work/request.md"
+  codex_model=$(python3 -c "
+import json, os, re
+ms = [m.get('slug', '') for m in json.load(open(os.path.expanduser('~/.codex/models_cache.json'))).get('models', [])]
+sol = [m for m in ms if re.fullmatch(r'gpt-[0-9.]+-sol', m)]
+print(max(sol, key=lambda m: [int(x) for x in m.split('-')[1].split('.')]) if sol else '')" 2>/dev/null || true)
+  if [ -n "$SCN" ] && [ -d "$SCN/project" ]; then cp -r "$SCN/project" "$BOX/home/work/toy"; else cp -r "$HERE/toy" "$BOX/home/work/toy"; fi
+  find "$BOX/home/work/toy" -name __pycache__ -prune -exec rm -rf {} +
+  cp "${SCN:-$HERE}/request.md" "$BOX/home/work/request.md"
+  if [ -n "$SCN" ] && [ -f "$SCN/check.sh" ]; then cp "$SCN/check.sh" "$BOX/home/work/check.sh"; else echo 'python3 -m unittest discover -s tests 2>&1 | tail -3' > "$BOX/home/work/check.sh"; fi
+  [ -n "$SCN" ] && [ -f "$SCN/setup.sh" ] && cp "$SCN/setup.sh" "$BOX/home/work/setup.sh"
   # The sandbox is the isolation, so agents run without permission prompts and Codex without its own sandbox.
   if [ "${LEXA_REVIEWER:-codex}" = claude ]; then reviewer="REVIEWER_CMD=(claude --model $BOSS_MODEL --dangerously-skip-permissions)"
   else reviewer=$'REVIEWER_CMD=(codex --no-daemon --dangerously-bypass-approvals-and-sandbox)\nREVIEWER_MODEL=latest-sol'; fi
@@ -75,6 +117,9 @@ MERGER_CMD=(claude --model $WORKER_MODEL --effort medium --dangerously-skip-perm
 $reviewer
 COPY=()
 CONF
+  if [ -n "$SCN" ] && [ -f "$SCN/config.env" ]; then
+    sed -e "s/__WORKER_MODEL__/$WORKER_MODEL/g" -e "s/__BOSS_MODEL__/$BOSS_MODEL/g" -e "s/__CODEX_MODEL__/$codex_model/g" "$SCN/config.env" >> "$BOX/home/work/toy/.lexa-flow/config.env"
+  fi
   cat > "$BOX/home/work/toy/.lexa-flow/notes.md" <<'NOTES'
 Project notes (toy sandbox):
 - OpenSpec: declined. Work with plain branches.
@@ -82,9 +127,10 @@ Project notes (toy sandbox):
 - This is a disposable container. There is no human to ask: decide from the request, docs/ and AGENTS.md.
 - Never push; there is no remote.
 NOTES
+  if [ -n "$SCN" ] && [ -f "$SCN/notes.md" ]; then cp "$SCN/notes.md" "$BOX/home/work/toy/.lexa-flow/notes.md"; fi
   proxy=(); for v in HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy ALL_PROXY; do [ -n "${!v:-}" ] && proxy+=(-e "$v"); done
   # Host network: the agents reach their APIs the same way the host does (a local proxy included).
-  docker run -d --name "$NAME" --network host "${proxy[@]}" \
+  docker run -d --name "$NAME" --network host "${proxy[@]}" -e LEXA_FLOW_TRACE=$TRACE \
     -v "$BOX/home:/home/agent" -v "$hc_bin:/opt/tools/hc:ro" -v "$claude_bin:/opt/tools/claude:ro" -v "$(dirname "$(dirname "$codex_bin")"):/opt/codex:ro" \
     -v "$ROOT:/src/lexa-flow:ro" \
     lexa-flow-sandbox:ubuntu /opt/tools/hc serve >/dev/null
@@ -93,7 +139,7 @@ NOTES
   if [ "${LEXA_INSTALL:-path}" = git ]; then from=(--git "$GIT_URL"); else from=(--path /src/lexa-flow); fi
   docker exec -u agent -e CARGO_TARGET_DIR=/home/agent/.cache/lexa-build "$NAME" cargo install -q --locked "${from[@]}"
   docker exec -u agent "$NAME" bash -c "mkdir -p $OTHER && cd $OTHER && git init -q -b main && echo '# another project' > README.md && git add -A && git -c user.name=Sandbox -c user.email=sandbox@example.invalid commit -qm init"
-    inbox bash -c 'git init -q -b main && git config user.name "Sandbox" && git config user.email sandbox@example.invalid && git add -A && git commit -qm "paykit: alfa provider" && lf trust >/dev/null && lf install-skill >/dev/null && python3 -m unittest discover -s tests 2>&1 | tail -1'
+    inbox bash -c 'git init -q -b main && git config user.name "Sandbox" && git config user.email sandbox@example.invalid && git add -A && git commit -qm "the project as it was" && { [ ! -f /home/agent/work/setup.sh ] || bash /home/agent/work/setup.sh; } && lf trust >/dev/null && lf install-skill >/dev/null && : > /home/agent/work/lf-trace.jsonl; bash /home/agent/work/check.sh 2>&1 | tail -1'
   inbox hc server status >/dev/null && echo "sandbox $NAME is up: core running, toy repo at $TOY, home in $BOX/home"
   ;;
 boss)
@@ -112,9 +158,50 @@ skills)
   [[ $toy == *YES* && $other == *NO* ]] && echo "OK: the boss role is offered in the toy project only" || { echo "FAILED: expected YES in toy and NO in other"; exit 1; }
   ;;
 sh) shift; inbox "$@" ;;
+sync) sync_creds && echo "token copies renewed" || echo "token copies are current" ;;
+wait)
+  # Until the Boss wrote its report. The host's login may rotate meanwhile: renew the copies, and tell
+  # the agents that stopped at "Please run /login" to go on.
+  for _ in $(seq 1 $(( ${2:-45} * 3 ))); do
+    [ -s "$BOX/home/work/RESULT.md" ] && { echo "RESULT.md is written"; exit 0; }
+    docker inspect "$NAME" >/dev/null 2>&1 || { echo "sandbox $NAME is gone"; exit 1; }
+    sync_creds && echo "$(date +%T) token copies renewed" || true
+    # Only an agent that is not working: one that merely shows the message above its current work is left alone.
+    for t in $(inbox hc ls 2>/dev/null | python3 -c "
+import json, sys
+for t in json.load(sys.stdin).get('terminals', []):
+    s = t.get('status'); s = s.get('state') if isinstance(s, dict) else s
+    if t.get('state') == 'live' and s != 'working': print(t['address'])" 2>/dev/null); do
+      if inbox hc read "$t" --lines 0 2>/dev/null | grep -v '^[[:space:]]*$' | tail -12 | grep -qE 'Please run /login|OAuth token (revoked|has expired)'; then
+        echo "$(date +%T) $t stopped at its login: told to go on"
+        inbox hc send --force "$t" "Your login works again (it was renewed outside). Go on from where you stopped; run again any command that failed because of it." >/dev/null 2>&1 || true
+      fi
+    done
+    sleep 20
+  done
+  echo "no RESULT.md after ${2:-45} minutes"; exit 2
+  ;;
 screen) inbox hc read "${2:-boss}" --lines "${3:-40}" ;;
 result)
-  inbox bash -c 'echo "== git log main"; git log --oneline --graph -25 main; echo; echo "== branches"; git branch -a; echo; echo "== tasks"; lf task list | grep -E "\"(id|branch|base|state)\"|lines" ; echo; echo "== features"; lf feature list | grep -E "\"(feature|phase|merge)\""; echo; echo "== checks on main"; python3 -m unittest discover -s tests 2>&1 | tail -3; echo; echo "== RESULT.md"; cat /home/agent/work/RESULT.md 2>/dev/null || echo "(not written)"'
+  inbox bash -c 'echo "== git log"; git log --oneline --graph -25 --all | cut -c1-110; echo; echo "== branches and worktrees"; git branch -a | tr "\n" " "; echo; git worktree list | cut -c1-110; git status --short | head -5
+    echo; echo "== tasks"; lf task list | python3 -c "
+import json, sys
+for t in json.load(sys.stdin): print(\" \", t[\"id\"], t[\"branch\"], \"->\", t.get(\"base\"), t[\"state\"], (t.get(\"size\") or {}).get(\"lines\", \"\"), \"lines\")"
+    echo; echo "== features"; lf feature list | grep -E "\"(feature|phase|merge)\""
+    echo; echo "== reviews"; for f in $(ls -tr .lexa-flow/local/reviews/*.md 2>/dev/null); do echo "  $(basename $f): $(grep -E "@[0-9a-f]{7,}: (APPROVED|CHANGES REQUESTED)" $f | tail -1 | cut -c1-120)"; done
+    echo; echo "== terminals left"; hc ls | python3 -c "
+import json, sys
+print(\" \", \" \".join(t.get(\"name\", \"?\") + \":\" + str(t.get(\"status\") or t.get(\"state\")) for t in json.load(sys.stdin).get(\"terminals\", [])))"
+    echo; echo "== checks on the base"; bash /home/agent/work/check.sh 2>&1 | tail -3
+    echo; echo "== lf commands that failed (exit code, times, command: error)"; python3 -c "
+import json, collections
+seen = collections.Counter(); total = 0
+for line in open(\"/home/agent/work/lf-trace.jsonl\"):
+    c = json.loads(line); total += 1
+    if c[\"code\"]: seen[(c[\"code\"], \" \".join(c[\"args\"][:2])[:40], c[\"error\"][:230])] += 1
+for (code, cmd, err), n in sorted(seen.items(), key=lambda x: -x[1]): print(\" \", code, \"x\" + str(n), cmd + \":\", err)
+print(\" \", total, \"commands in all\")"
+    echo; echo "== RESULT.md"; cat /home/agent/work/RESULT.md 2>/dev/null || echo "(not written)"'
   ;;
 down)
   docker rm -f "$NAME" >/dev/null 2>&1 || true; wipe; echo "sandbox removed"

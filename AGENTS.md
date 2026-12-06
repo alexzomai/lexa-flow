@@ -33,6 +33,8 @@ tests/docker/run.sh down           # remove the container and its home
 - A run takes real time and tokens (a sliced feature is roughly four workers, four reviews and five merges). Start it once per meaningful change, not per edit, and let it finish.
 - Read the result as a user of the tool would: did the Boss slice the feature, did each slice get its own review and merge, how many rounds, is `main` green and clean. The request asks the Boss to end `RESULT.md` with what was unclear, awkward or wrong in `lf`; treat each point as a bug report against the help text, the playbook or the command.
 - To test another scenario, pass your own request: `tests/docker/run.sh boss /path/to/request.md`.
+- Other mock projects are in `tests/docker/scenarios/<name>/` (a web app with a dev server, C on `master`, Rust, a docs-only repository, paths with spaces, a broken config, Codex workers, ...). `LEXA_SCENARIO=<name> tests/docker/run.sh up` starts one in a sandbox of its own, so several run side by side; then `boss`, `wait`, `result`, `down` with the same variable. The header of `run.sh` says what a scenario folder holds.
+- `tests/docker/run.sh wait` waits for the Boss's `RESULT.md` and renews the token copies when the host's login rotates (a copy lives about an hour). `result` also lists every `lf` command that failed: the sandbox sets `LEXA_FLOW_TRACE=<file>`, which makes `lf` append one JSON line per finished command (terminal, directory, arguments, exit code, error). Read that list first: each line is an agent that got an error.
 
 ## Code map
 

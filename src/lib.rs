@@ -73,6 +73,25 @@ fn quiet_broken_pipe() {
 fn quiet_broken_pipe() {}
 
 /// The program: both commands call it.
+/// LEXA_FLOW_TRACE=<file> keeps one JSON line per finished command: who ran what, where, the exit code
+/// and the error. For reading a team's run afterwards (the sandbox sets it); never needed to work.
+fn trace(args: &[String], code: i32, error: &str) {
+    let Some(file) = util::env("LEXA_FLOW_TRACE") else { return };
+    let short = |s: &str| s.chars().take(300).collect::<String>();
+    let line = serde_json::json!({
+        "at": util::date("+%FT%T"),
+        "terminal": util::env("HC_TERMINAL_ID").unwrap_or_default(),
+        "cwd": std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
+        "args": args.iter().map(|a| short(a)).collect::<Vec<_>>(),
+        "code": code,
+        "error": short(error),
+    });
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 pub fn run() {
     quiet_broken_pipe();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -152,9 +171,13 @@ pub fn run() {
         _ => Err(util::Fail { code: 2, msg: format!("unknown command: {cmd} (lf help lists them)") }),
     });
     match result {
-        Ok(code) => std::process::exit(code),
+        Ok(code) => {
+            trace(&args, code, "");
+            std::process::exit(code)
+        }
         Err(e) => {
             eprintln!("lf: {}", e.msg);
+            trace(&args, e.code, &e.msg);
             std::process::exit(e.code);
         }
     }
