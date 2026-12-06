@@ -1167,7 +1167,9 @@ class TaskTests(unittest.TestCase):
         t=self.launch(self.add());self.change(t);self.approve(t);self.call(cmd='team-up');self.term('fixture-merger',status='idle')
         state=self.local/'state.json';data=json.loads(state.read_text());data['feature']['rounds']='2';state.write_text(json.dumps(data))
         # An untracked file in the checkout the merge goes into: the merger would refuse, so lf says it first.
+        self.assertNotIn('warning: the main checkout',self.call(cmd='status').stdout)
         (self.repo/'stray.txt').write_text('left by someone\n')
+        out=self.call(cmd='status').stdout;self.assertIn('warning: the main checkout has uncommitted or untracked files (?? stray.txt): no merge into main happens until it is clean',out);self.assertIn("The user's own work: tell them now",out)
         r=self.run_cmd('merge','feature');self.assertEqual(r.returncode,1);self.assertIn('has uncommitted or untracked files, and the merger does not merge into it then:\n?? stray.txt',r.stderr)
         self.assertEqual(self.task(t['id'])['state'],'approved');self.assertFalse([c for c in self.calls('send') if 'Command: merge' in c[2]])
         (self.repo/'stray.txt').unlink()

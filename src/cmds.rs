@@ -867,7 +867,7 @@ fn merger_turn(ctx: &Ctx) -> Res<std::fs::File> {
 fn clean_target(what: &str, wt: &str, base: &str) -> Res<()> {
     let d = dirty(p(wt));
     if !d.is_empty() {
-        bail!("not merging {what}: {wt} (the checkout of {base}) has uncommitted or untracked files, and the merger does not merge into it then:\n{d}\nCommit them on {base}, ignore them or remove them, then run this again.");
+        bail!("not merging {what}: {wt} (the checkout of {base}) has uncommitted or untracked files, and the merger does not merge into it then:\n{d}\nYours: commit them on {base}, ignore them or remove them. The user's own work: leave it as it is and tell them, it is their decision. Then run this again.");
     }
     Ok(())
 }
@@ -1343,6 +1343,11 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     println!("Notes: {}", if ctx.notes_file.is_file() { show(&ctx.notes_file) } else { "none".into() });
     println!("Agents: worker {} ({}), reviewer {} ({}), merger {} ({})", ctx.worker_harness, ctx.worker_cmd.join(" "), ctx.reviewer_harness, ctx.reviewer_cmd.join(" "), ctx.merger_harness, ctx.merger_cmd.join(" "));
     config_warnings(ctx).iter().for_each(|w| println!("warning: {w}"));
+    // Said at the start, not at the last step: the merger does not merge into a checkout with stray files.
+    let stray = dirty(&ctx.repo);
+    if !stray.is_empty() {
+        println!("warning: the main checkout has uncommitted or untracked files ({}): no merge into {} happens until it is clean. Yours: commit, ignore or remove them. The user's own work: tell them now, it is their decision", stray.lines().map(|l| l.trim()).collect::<Vec<_>>().join("; "), ctx.base);
+    }
     println!("Kind: {}", crate::hints::summary(ctx));
     crate::hints::warnings(ctx).iter().for_each(|w| println!("warning: {w}"));
     println!("Lessons: {}", crate::lessons::summary(ctx));

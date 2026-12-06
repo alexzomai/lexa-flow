@@ -210,7 +210,7 @@ impl<'a> Reg<'a> {
         // Where the feature is merged: the merger refuses a base checkout that is not clean.
         let stray = dirty(&self.ctx.repo);
         if !stray.is_empty() {
-            bail!("the main checkout {} has uncommitted or untracked files, and the merger does not merge into it then:\n{stray}\nCommit them on {}, ignore them or remove them", self.ctx.repo.display(), self.ctx.base);
+            bail!("the main checkout {} has uncommitted or untracked files, and the merger does not merge into it then:\n{stray}\nYours: commit them on {}, ignore them or remove them. The user's own work: leave it as it is and tell them, it is their decision", self.ctx.repo.display(), self.ctx.base);
         }
         Ok(format!("{feature}@{}, {merged} slices merged", git(p(&wt), &["rev-parse", "--short", "HEAD"])?))
     }
