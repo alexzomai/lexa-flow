@@ -133,4 +133,6 @@ An explicit resume keeps the original worktree, branch, commits, dirty files and
 
 `lf task brief <ID> --file <brief.md>` replaces the brief of a task that has not started (todo or queued); a started worker already has its copy.
 
+`lf task depend <ID> --on <ID>...` (or `--on-nothing`) replaces the dependencies of a task that has not started, when the order of the work changed; it refuses a dependency that merges into another branch, a cancelled one and a circle, and then dispatches the queue like `accept` does. A cancelled dependency is never satisfied: `lf task cancel` lists the tasks that depended on it (`dependants`), for you to cancel or to `depend` again.
+
 `lf task scope <ID> --owns <path> ...` is an explicit coordinator-only scope correction; it refuses a new conflict with another active task. It does not authorize changing another task's files.
