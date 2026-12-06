@@ -751,6 +751,12 @@ class TaskTests(unittest.TestCase):
         self.assertNotIn('fixture-review-feature',[v.get('name') for v in self.db().values()])   # its terminal is removed
         # Neither the round nor the permission was used: the same command works once the reviewer starts.
         out=self.call('feature',env={'LEXA_FLOW_TEST_FAST':'1'},cmd='review').stdout;self.assertIn('round 1',out);self.assertNotIn('This is review round',self.calls('run')[-1][-1])
+    def test_a_trace_file_keeps_every_finished_command_with_its_exit_code(self):
+        trace=self.root/'trace.jsonl';env={'LEXA_FLOW_TRACE':str(trace),'HC_TERMINAL_ID':'boss'}
+        self.call(env=env,cmd='status');self.call('nope',ok=False,env=env,cmd='review-ok');self.call(ok=False,env=env,cmd='frobnicate')
+        lines=[json.loads(l) for l in trace.read_text().splitlines()];self.assertEqual([(l['args'][0],l['code']) for l in lines],[('status',0),('review-ok',1),('frobnicate',2)])
+        self.assertEqual(lines[0]['terminal'],'boss');self.assertEqual(lines[0]['error'],'');self.assertTrue(lines[1]['error']);self.assertIn('unknown command',lines[2]['error'])
+        self.call(cmd='status');self.assertEqual(len(trace.read_text().splitlines()),3)   # without the variable nothing is written
     def test_the_same_report_after_another_one_is_a_new_report(self):
         t=self.launch(self.add());self.change(t)
         self.assertEqual(self.report_as(t,'ready_for_review')['state'],'ready_for_review');sent=len(self.calls('send'))
