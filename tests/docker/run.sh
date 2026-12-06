@@ -118,6 +118,8 @@ $reviewer
 COPY=()
 CONF
   if [ -n "$SCN" ] && [ -f "$SCN/config.env" ]; then
+    # A key the scenario sets replaces the standard line, so the config never says one thing twice.
+    for key in $(grep -oE '^[A-Z_]+=' "$SCN/config.env"); do sed -i "/^$key/d" "$BOX/home/work/toy/.lexa-flow/config.env"; done
     sed -e "s/__WORKER_MODEL__/$WORKER_MODEL/g" -e "s/__BOSS_MODEL__/$BOSS_MODEL/g" -e "s/__CODEX_MODEL__/$codex_model/g" "$SCN/config.env" >> "$BOX/home/work/toy/.lexa-flow/config.env"
   fi
   cat > "$BOX/home/work/toy/.lexa-flow/notes.md" <<'NOTES'

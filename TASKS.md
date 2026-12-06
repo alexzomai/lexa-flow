@@ -26,6 +26,8 @@ lf task start T0002
 lf task list
 ```
 
+`--name` is the worker's terminal name, and hc takes only 1-32 characters of `a-z 0-9 - _ .` (no capitals) that start with a letter or digit: a name it would refuse is refused by `task add`. Branch names are free; the reviewer's terminal name is derived from the branch and shortened when needed.
+
 `add` only records a task. `start` authorizes queueing/dispatch. Only queued tasks can be dispatched automatically; an unstarted `todo` never launches itself. `schedule` dispatches eligible queued tasks owned by the current actual coordinator. Queue order is stable, but an unrelated blocked task does not prevent disjoint eligible work from starting.
 
 Ownership is literal repository-relative file/directory paths, not globs. `src/api` overlaps `src/api/users.ts`, but not `src/apix`. `.` explicitly owns the whole repository. Own OpenSpec change paths are added automatically. Intersecting scopes never launch in parallel, even in different worktrees. Unknown legacy workers conservatively block new launches until adopted with actual scopes.

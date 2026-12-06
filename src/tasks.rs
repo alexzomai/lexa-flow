@@ -79,6 +79,13 @@ pub fn overlap(left: &[String], right: &[String]) -> bool {
 }
 
 /// A kept shell must not be mistaken for the agent that used to run in the terminal.
+/// A worker's terminal name must be one hc will take: better refused here than at the launch.
+fn check_name(name: &str) -> Res<()> {
+    if !valid_term_name(name) {
+        bail!("terminal name `{name}` will not work: hc takes 1-32 characters of a-z 0-9 - _ . (no capitals), starting with a letter or digit, and not shaped like a terminal id (t7). This one has {} characters; pick another --name", name.chars().count());
+    }
+    Ok(())
+}
 pub(crate) fn is_shell(t: &Value) -> bool {
     let fg = &t["foreground"];
     let argv = if truthy(&fg["argv"]) { &fg["argv"] } else { &t["argv"] };
@@ -238,9 +245,7 @@ impl<'a> Reg<'a> {
         if open.iter().any(|f| f == branch || branch.starts_with(&format!("{f}/")) || f.starts_with(&format!("{branch}/"))) {
             bail!("branch name collides with a feature branch; name a slice <feature>-<part>, without a slash");
         }
-        if !Regex::new(r"^[A-Za-z0-9_-]{1,32}$").unwrap().is_match(name) {
-            bail!("terminal name must be 1–32 letters, digits, hyphens or underscores");
-        }
+        check_name(name)?;
         if tasks(data).any(|t| !is(t, FINAL) && (t["branch"] == branch || t["worker"] == name)) {
             bail!("an unfinished task already uses that branch or terminal name");
         }
@@ -349,6 +354,17 @@ impl<'a> Reg<'a> {
         };
         self.save(&data)?;
         Ok(id)
+    }
+
+    /// Whether a review of this branch may start: the same check `phase(.., "reviewing")` makes, without the change.
+    pub fn can_review(&self, branch: &str) -> Res<()> {
+        let data = self.read()?;
+        let Ok(id) = self.find(&data, branch) else { return Ok(()) };
+        let task = &data["tasks"][id.as_str()];
+        if !is(task, FINAL) && !["ready_for_review", "changes_requested", "reviewing"].contains(&st(task)) {
+            bail!("report ready_for_review before starting review");
+        }
+        Ok(())
     }
 
     /// A launcher's phase change. Branches without a task keep their old workflow.
@@ -960,10 +976,13 @@ impl<'a> Reg<'a> {
         if !busy.is_empty() {
             bail!("{branch} is not an orphan: a live agent works on it ({}). A running worker from before the registry is adopted without --worktree: lf task adopt {branch} --owns <path>...", busy.join(", "));
         }
-        let name = name.map(String::from).unwrap_or_else(|| {
-            let clean: String = branch.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' }).take(30).collect();
-            format!("w-{clean}")
-        });
+        let name = match name {
+            Some(given) => {
+                check_name(given)?;
+                given.to_string()
+            }
+            None => term_name(&format!("w-{branch}")),
+        };
         let _guard = self.lock("registry")?;
         let mut data = self.read()?;
         let port = match port {
