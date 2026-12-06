@@ -65,6 +65,19 @@ fn copy(from: &Path, to: &Path) -> Res<()> {
     }
     Ok(())
 }
+/// What can be seen wrong in the config without running anything: a program that is not installed.
+/// A wrong flag shows only when the program starts; a COPY file that is missing is skipped by design.
+fn config_warnings(ctx: &Ctx) -> Vec<String> {
+    let mut found = vec![];
+    for (key, cmd) in [("WORKER_CMD", &ctx.worker_cmd), ("REVIEWER_CMD", &ctx.reviewer_cmd), ("MERGER_CMD", &ctx.merger_cmd), ("DEV_CMD", &ctx.dev_cmd)] {
+        let Some(program) = cmd.first().filter(|p| !p.is_empty()) else { continue };
+        let there = if program.contains('/') { ctx.repo.join(program).is_file() } else { crate::tasks::on_path(program) };
+        if !there {
+            found.push(format!("{key} starts `{program}`, which is not {}: nothing it is for can start", if program.contains('/') { "a file in the main checkout" } else { "on PATH" }));
+        }
+    }
+    found
+}
 /// Prepare a new worktree: copy COPY from the main checkout, run WT_SETUP (log: setup-<name>.log).
 fn prepare_wt(ctx: &Ctx, wt: &Path, log_name: &str) -> Res<()> {
     for f in &ctx.copy {
@@ -1321,6 +1334,7 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     println!("Project: {} ({}), base {}, config: {conf}", ctx.proj, ctx.repo.display(), ctx.base);
     println!("Notes: {}", if ctx.notes_file.is_file() { show(&ctx.notes_file) } else { "none".into() });
     println!("Agents: worker {} ({}), reviewer {} ({}), merger {} ({})", ctx.worker_harness, ctx.worker_cmd.join(" "), ctx.reviewer_harness, ctx.reviewer_cmd.join(" "), ctx.merger_harness, ctx.merger_cmd.join(" "));
+    config_warnings(ctx).iter().for_each(|w| println!("warning: {w}"));
     println!("Kind: {}", crate::hints::summary(ctx));
     crate::hints::warnings(ctx).iter().for_each(|w| println!("warning: {w}"));
     println!("Lessons: {}", crate::lessons::summary(ctx));

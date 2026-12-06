@@ -26,7 +26,7 @@ Team
 Work
   feature add|check|merge <feature>       a feature's integration branch; its slices merge into it
   feature list | cleanup [--abandon] <feature>
-  task add|start|list|show|schedule|report|accept|recover|resume|adopt|scope|cancel|deliver|features
+  task add|start|list|show|schedule|report|accept|recover|takeover|resume|adopt|scope|cancel|deliver|features
   mkworker <branch> <name> <task-file>    direct launch, registered with whole-repository ownership
 
 Review and merge

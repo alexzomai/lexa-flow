@@ -233,7 +233,10 @@ impl<'a> Reg<'a> {
         let address = caller()?;
         let expected = if worker { text(task, "terminal") } else { text(task, "owner") };
         if address != expected {
-            bail!("command must be run by the recorded {}", if worker { "worker" } else { "coordinator" });
+            if worker {
+                bail!("command must be run by the recorded worker ({expected}); this terminal is {address}");
+            }
+            bail!("command must be run by the recorded coordinator ({expected}); this terminal is {address}. If that Boss is gone and you go on in its place, take its tasks over first: lf task takeover");
         }
         Ok(address)
     }
@@ -267,7 +270,7 @@ impl<'a> Reg<'a> {
         }
         check_name(name)?;
         if tasks(data).any(|t| !is(t, FINAL) && (t["branch"] == branch || t["worker"] == name)) {
-            bail!("an unfinished task already uses that branch or terminal name");
+            bail!("an unfinished task already uses that branch or terminal name: lf task show {branch} (a Boss that replaces a lost one does not register its tasks again, it takes them over: lf task takeover)");
         }
         let mut dependencies: Vec<String> = vec![];
         for key in deps {
@@ -643,6 +646,63 @@ impl<'a> Reg<'a> {
             result.insert(k.clone(), json!(self.deliver(&k, retry_uncertain)?));
         }
         Ok(Value::Object(result))
+    }
+
+    /// Owners of unfinished tasks that are not a live agent any more, each with its tasks. A terminal
+    /// `hc` no longer knows, a finished one and a bare shell are gone; anything else live still owns.
+    pub fn orphaned(&self, data: &Value) -> Vec<(String, Vec<String>)> {
+        let mut by_owner: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for t in tasks(data).filter(|t| !is(t, FINAL) && truthy(&t["owner"])) {
+            by_owner.entry(text(t, "owner")).or_default().push(text(t, "id"));
+        }
+        by_owner.into_iter().filter(|(owner, _)| !hc_json(&["get", owner]).is_ok_and(|t| is_live(&t) && !is_shell(&t))).collect()
+    }
+    /// A Boss that replaces a lost one becomes the owner of its unfinished tasks and gets the reports
+    /// that could not be delivered. Never from a Boss that is still there: one Boss runs a team.
+    pub fn takeover(&self) -> Res<Value> {
+        let actor = caller()?;
+        let _dispatch = self.lock("dispatch")?;
+        let taken = {
+            let _guard = self.lock("registry")?;
+            let mut data = self.read()?;
+            let others: Vec<(String, Vec<String>)> = {
+                let mut by_owner: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+                for t in tasks(&data).filter(|t| !is(t, FINAL) && t["owner"] != actor.as_str()) {
+                    by_owner.entry(text(t, "owner")).or_default().push(text(t, "id"));
+                }
+                by_owner.into_iter().collect()
+            };
+            let gone = self.orphaned(&data);
+            if let Some((owner, ids)) = others.iter().find(|(o, _)| !o.is_empty() && !gone.iter().any(|(g, _)| g == o)) {
+                bail!(
+                    "{} {} owned by {owner}, a terminal that is still live: one Boss runs a team, and nothing was changed. If that Boss is to stop, end it first (hc kill {owner}), then run this again.",
+                    ids.join(", "),
+                    if ids.len() == 1 { "is" } else { "are" }
+                );
+            }
+            let mut taken = vec![];
+            for (owner, ids) in &others {
+                for id in ids {
+                    let task = &mut data["tasks"][id.as_str()];
+                    task["owner"] = json!(actor);
+                    Self::event(task, "takeover", json!({"from": owner, "to": actor}));
+                    taken.push(id.clone());
+                }
+            }
+            // Reports the lost Boss never got go to the new one.
+            if let Some(outbox) = data["outbox"].as_object_mut() {
+                for item in outbox.values_mut().filter(|i| i["delivery"] != "delivered" && taken.iter().any(|id| i["task"] == id.as_str())) {
+                    item["owner"] = json!(actor);
+                }
+            }
+            if !taken.is_empty() {
+                self.save(&data)?;
+            }
+            taken.sort();
+            taken
+        };
+        let delivered = if taken.is_empty() { json!({}) } else { self.deliver_pending(false)? };
+        Ok(json!({"owner": actor, "taken": taken, "reports": delivered, "next": "lf status, then lf task recover: the registry says where each task stands"}))
     }
 
     /// Every terminal Core knows. `ls` can omit foreground/argv, so live ones are fetched one by one.
@@ -1111,6 +1171,9 @@ impl Reg<'_> {
         };
         let mut lines = vec![format!("\n== Tasks: {} (JSON: lf task list; one task: lf task show <ID>)", counts(open.len(), &done))];
         lines.extend(open);
+        for (owner, ids) in self.orphaned(&data) {
+            lines.push(format!("warning: {} {} owned by {owner}, a Boss terminal that is gone: its reports reach nobody. The Boss that goes on takes them over: lf task takeover", ids.join(", "), if ids.len() == 1 { "is" } else { "are" }));
+        }
         let (mut open, mut done): (Vec<String>, std::collections::BTreeMap<String, usize>) = (vec![], Default::default());
         for f in self.feature_list()?.as_array().into_iter().flatten() {
             if f["phase"] != "open" {
@@ -1143,7 +1206,7 @@ fn pick(t: &Value, keys: &[&str]) -> Value {
     }
     Value::Object(m)
 }
-fn on_path(name: &str) -> bool {
+pub(crate) fn on_path(name: &str) -> bool {
     std::env::var("PATH").unwrap_or_default().split(':').any(|d| !d.is_empty() && Path::new(d).join(name).is_file())
 }
 
@@ -1187,7 +1250,7 @@ impl Args {
 }
 
 const USAGE: &str = "usage: lf task add --branch B --name N --brief FILE --owns PATH... [--into FEATURE] [--depends-on ID...] [--owner T]
-       lf task list | features | schedule | recover [--apply] | deliver [--retry-uncertain]
+       lf task list | features | schedule | recover [--apply] | takeover | deliver [--retry-uncertain]
        lf task show|start|resume|accept|cancel <ID>
        lf task report <ID> --state <state> --file <report.md>
        lf task scope <ID> --owns PATH... | brief <ID> --file FILE
@@ -1243,6 +1306,7 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
             Some(wt) => r.adopt_orphan(a.pos(0, "branch")?, &wt, &a.all("--owns"), a.one("--brief").as_deref(), a.one("--port").as_deref(), a.one("--name").as_deref(), a.one("--into").as_deref())?,
             None => r.adopt(a.pos(0, "branch")?, &a.all("--owns"), a.one("--brief").as_deref())?,
         },
+        "takeover" => r.takeover()?,
         "deliver" => r.deliver_pending(a.flags.iter().any(|f| f == "--retry-uncertain"))?,
         "cancel" => r.cancel(a.pos(0, "ID")?)?,
         _ => bail!("{USAGE}"),

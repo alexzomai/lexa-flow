@@ -9,7 +9,10 @@ hints (`Kind:`), the lessons kept from earlier tasks (`Lessons:`), the slicing d
 that are not committed yet (`Project files:`), project terminals, branches in work with their verdicts,
 open tasks and open features one per line (finished ones are counted; the JSON is in `lf task list` and
 `lf feature list`), worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
-Use it after a restart or context compaction instead of relying on memory.",
+Use it after a restart or context compaction instead of relying on memory.
+Lines that start with `warning:` name what needs you: an agent program of the config that is not
+installed (a wrong flag shows only when the program starts), tasks whose
+Boss is gone (`lf task takeover`), hints or lessons that grew too long.",
         "team-up" => "lf team-up
 Boss. Starts the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab) in the Boss's app space.
 Live terminals are left alone, so it is safe to rerun; a recreated one takes the old one's place.
@@ -63,7 +66,7 @@ Boss. A feature too big for one review is built as small slices on an integratio
 lf task start <ID> | schedule | list | show <ID> | features
 lf task report <ID> --state <state> --file <report.md>
 lf task accept <ID>
-lf task recover [--apply] | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
+lf task recover [--apply] | takeover | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
 lf task adopt <branch> --worktree PATH --owns PATH... --brief FILE [--port N] [--name TERMINAL] [--into FEATURE]
 lf task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliver [--retry-uncertain]
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
@@ -87,6 +90,12 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
   accept    Boss, after the merger said MERGED. Verifies the approved SHA is really in the task's base,
             marks it merged and starts queued tasks that depended on it.
   recover   Boss. Read-only plan against live terminals; --apply reconciles metadata, launches nothing.
+  takeover  A Boss that replaces a lost one, from its own terminal. Every unfinished task of the Boss
+            that is gone becomes yours, and the reports it never got are sent to you. Until then
+            start, accept, scope, brief and cancel refuse you (exit 1): they are for the recorded
+            owner. Refused (exit 1, nothing changed) while that Boss's terminal is still a live
+            program: one Boss runs a team; end it first (hc kill <address>). `lf status` warns when
+            tasks belong to a Boss that is gone.
   resume    Boss. A new worker in a lost task's existing checkout; never when a worker is still live.
   adopt     Boss. Registers a worker started before durable tasks, without touching it.
             With --worktree: registers an orphan, a branch whose worktree exists and whose worker is gone
@@ -115,7 +124,8 @@ is still finishing its turn, waits for it (up to 2 minutes).
 A review that ended without a verdict (the reviewer crashed or could not start) is not a round: its
 retry keeps the round number.
 The note goes to the worker and into the prompt of this and every later reviewer of the branch: use it
-to pin how the task is to be read (\"an empty description is allowed\").
+to pin how the task is to be read (\"an empty description is allowed\"). Notes add up: a later note
+does not replace an earlier one, so write only what is new.
 --fresh makes this round start with a new reviewer even when the one of the round before could go on
 (REVIEWER_KEEP_ROUNDS above 1): a second opinion.
 --babysit then waits for the worker's review turn like `lf babysit <worker>` (exit codes 0/1/2/4):

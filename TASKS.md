@@ -120,7 +120,10 @@ Recovery is inspection-first:
 lf task recover           # read-only plan against Core
 lf task recover --apply   # explicit metadata reconciliation; no launches
 lf task resume T0001      # explicit new worker in its existing checkout, only if no live worker/unknown program exists
+lf task takeover          # a Boss that replaces a lost one: its unfinished tasks and undelivered reports become yours
 ```
+
+A task belongs to the terminal of the Boss that added it, and `start`, `accept`, `scope`, `brief` and `cancel` are refused for any other terminal. When that Boss is gone (its terminal ended, or the program in it did), the Boss that goes on in its place runs `lf task takeover` once, from its own terminal: every unfinished task becomes its own, and reports that could not be delivered are sent to it. It is refused while the recorded Boss is still a live program, because two Bosses must not run one team; `lf status` warns when tasks belong to a Boss that is gone. Workers, reviewers and the merger are not touched.
 
 A live worker is left running. A launch that reached Core but lost its reply is found by task/project labels and can be reattached without launching another. Multiple matching live terminals or an unknown live program require inspection, not a guessed restart. A Core connection failure never marks everything lost.
 
