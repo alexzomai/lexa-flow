@@ -173,11 +173,13 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 | `lf status` | boss | config, slicing depth, terminals, branches in work, worktrees, unmerged branches, OpenSpec changes |
 | `lf team-up` | boss | starts the merger and dev server; safe to rerun |
 | `lf task add/start/list/show/schedule` | boss | durable task planning, ownership, dependencies and dispatch |
-| `lf task brief <ID> --file <brief>` | boss | replaces the brief of a task that has not started |
+| `lf task brief <ID> --file <brief>` | boss | replaces the brief of a task that is not finished; a worker that already started is not told |
+| `lf task depend <ID> --on <ID>...` / `--on-nothing` | boss | changes what a task that has not started waits for |
 | `lf feature add/list/check/merge/cleanup` | boss | a feature's integration branch: create it, see its slices, merge it into `BASE`, remove it |
 | `lf task report <ID> --state <state> --file <report>` | worker | persist evidence and notify the actual coordinator, idempotently |
 | `lf task accept <ID>` | boss | verify reviewed SHA is merged, accept and release queued dependencies |
 | `lf task recover [--apply]` / `resume <ID>` | boss | inspect/reconcile metadata; explicitly resume only a lost worker in its existing checkout |
+| `lf task takeover` | boss | a Boss that replaces a lost one takes its unfinished tasks and undelivered reports; refused while that Boss is live |
 | `lf task adopt <branch> --worktree <path> --owns <path>... --brief <file>` | boss | register a branch whose worktree exists and whose worker is gone as a lost task, without starting anything; `resume` then puts a worker into it |
 | `lf mkworker <branch> <name> <task>` | boss | direct launch, registered with conservative whole-repo ownership |
 | `lf babysit <name>` | boss | waits for an agent's turn, recovers from drops, detects blocks |
@@ -186,7 +188,7 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 | `lf review` | worker | starts a fresh Codex reviewer beside itself |
 | `lf verdict <branch>` | boss | `APPROVED` / `STALE` / `NONE` for the current HEAD |
 | `lf merge [--wait] <branch>` | boss | hands an approved branch to the merger; `--wait` ends with `MERGED` or `NOT MERGED` |
-| `lf team-down` / `watch --stop` | boss | stops the merger and dev server / the watchdog when the work is done |
+| `lf team-down [--keep-dev]` / `watch --stop` | boss | stops the merger and dev server (or only the merger) / the watchdog when the work is done |
 | `lf restart-dev` | boss | restarts the dev server in place |
 | `lf cleanup-worker <branch>` | boss | removes worker, reviewer, space, worktree and branch |
 | `lf hints [show\|copy\|diff\|reset]` | boss | hints by kind of project, and this project's own edited copies |

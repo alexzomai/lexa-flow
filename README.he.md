@@ -178,11 +178,13 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `lf status` | בוס | הגדרות, עומק החיתוך, טרמינלים, ענפים בעבודה, worktrees, ענפים שלא מוזגו, changes של OpenSpec |
 | `lf team-up` | בוס | מעלה את הממזג ואת שרת הפיתוח; בטוח להרצה חוזרת |
 | `lf task add/start/list/show/schedule` | בוס | תכנון משימות, בעלות, תלויות והפעלה |
-| `lf task brief <ID> --file <brief>` | בוס | מחליף את הבריף של משימה שעוד לא התחילה |
+| `lf task brief <ID> --file <brief>` | בוס | מחליף את הבריף של משימה שלא הסתיימה; עובד שכבר התחיל אינו מקבל על כך הודעה |
+| `lf task depend <ID> --on <ID>...` / `--on-nothing` | בוס | משנה במה תלויה משימה שעוד לא התחילה |
 | `lf feature add/list/check/merge/cleanup` | בוס | ענף האינטגרציה של פיצ'ר: יצירה, הצגת הפרוסות, מיזוג ל-`BASE`, הסרה |
 | `lf task report <ID> --state <state> --file <report>` | עובד | שומר את התוצאה ומודיע למתאם, באופן אידמפוטנטי |
 | `lf task accept <ID>` | בוס | מוודא שה-SHA שנסקר מוזג, מקבל את המשימה ומשחרר את התלויות בה |
 | `lf task recover [--apply]` / `resume <ID>` | בוס | בדיקה ויישור של המטא-דאטה; חידוש מפורש של עובד שאבד, ב-worktree הקיים שלו |
+| `lf task takeover` | בוס | בוס שמחליף בוס שאבד לוקח את המשימות הפתוחות שלו ואת הדוחות שלא נמסרו; נדחה כל עוד אותו בוס חי |
 | `lf task adopt <branch> --worktree <path> --owns <path>... --brief <file>` | בוס | רישום ענף שיש לו worktree ואין לו עובד כמשימה שאבדה, בלי להפעיל דבר; לאחר מכן `resume` מפעיל בו עובד |
 | `lf mkworker <branch> <name> <task>` | בוס | הפעלה ישירה; הבעלות היא על כל המאגר |
 | `lf babysit <name>` | בוס | מחכה לתור של סוכן, מתאושש מנפילות, מזהה חסימות |
@@ -191,7 +193,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `lf review` | עובד | מפעיל סוקר חדש לידו |
 | `lf verdict <branch>` | בוס | `APPROVED` / `STALE` / `NONE` עבור ה-HEAD הנוכחי |
 | `lf merge [--wait] <branch>` | בוס | מעביר ענף מאושר לממזג; עם `--wait` מסתיים ב-`MERGED` או `NOT MERGED` |
-| `lf team-down` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח / את כלב השמירה כשהעבודה הסתיימה |
+| `lf team-down [--keep-dev]` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח (או רק את הממזג) / את כלב השמירה כשהעבודה הסתיימה |
 | `lf restart-dev` | בוס | מפעיל מחדש את שרת הפיתוח במקומו |
 | `lf cleanup-worker <branch>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
 | `lf hints [show\|copy\|diff\|reset]` | בוס | רמזים לפי סוג פרויקט, והעותקים הערוכים של הפרויקט הזה |
