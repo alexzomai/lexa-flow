@@ -99,6 +99,8 @@ class TaskTests(unittest.TestCase):
         self.root=Path(self.tmp.name); self.repo=self.root/'repo'; self.repo.mkdir()
         self.home=self.root/'home'; self.home.mkdir()
         (self.root/'bin').mkdir(); (self.root/'bin/hc').write_text(HC); (self.root/'bin/hc').chmod(0o755)
+        # The agent programs the fixture's config names exist (and do nothing): no test starts one.
+        for program in ('fixture-worker','codex','claude'):(self.root/'bin'/program).write_text('#!/bin/sh\n');(self.root/'bin'/program).chmod(0o755)
         self.env={k:v for k,v in os.environ.items() if not k.startswith(('FB_','LEXA_','HC_'))}
         self.env.update(HOME=str(self.home),FIXTURE=str(self.root),FB_REPO=str(self.repo),FB_PROJ='fixture',FB_TASK_HOME=str(self.root/'durable'),
             HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',LEXA_FLOW_NO_TRUST='1',LEXA_FLOW_TEST_FAST='1',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
@@ -226,6 +228,33 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(json.loads((self.local/'state.json').read_text())['feature']['rounds'],'1')
         # The next ready report still shows the round that was, and the next review is round 2.
         self.change(n,body='fixed\n');self.report_as(n,'ready_for_review');self.assertIn('Review rounds so far: 1, 1 asked for changes',self.calls('send')[-1][-1])
+    def test_status_warns_about_an_agent_program_that_is_not_installed(self):
+        conf=self.conf;base=conf.read_text();conf.write_text(base+'WORKER_CMD=(git status)\nREVIEWER_CMD=(env X=1 git log)\n')
+        self.assertNotIn('warning:',self.call(cmd='status').stdout)
+        conf.write_text(base+'REVIEWER_CMD=(no-such-reviewer --flag)\nMERGER_CMD=(./tools/merger.sh)\n');out=self.call(cmd='status').stdout
+        self.assertIn('warning: REVIEWER_CMD starts `no-such-reviewer`, which is not on PATH',out);self.assertIn('warning: MERGER_CMD starts `./tools/merger.sh`, which is not a file in the main checkout',out)
+        self.assertNotIn('WORKER_CMD starts',out)
+    def test_a_boss_that_replaces_a_lost_one_takes_its_tasks_over(self):
+        t=self.launch(self.add());waiting=self.add('later','b.txt',deps=[t['id']]);self.cli('start',waiting);self.change(t)
+        db=self.db();db['boss2']={'address':'boss2','name':'boss2','state':'live','status':{'state':'idle','app':'claude'},'labels':{}};self.db(db)
+        new={'HC_TERMINAL_ID':'boss2'}
+        # While the recorded Boss is live, another terminal owns nothing and can take nothing.
+        r=self.call('accept',t['id'],env=new,ok=False);self.assertEqual(r.returncode,1)
+        self.assertIn('must be run by the recorded coordinator (boss); this terminal is boss2',r.stderr);self.assertIn('lf task takeover',r.stderr)
+        r=self.call('takeover',env=new,ok=False);self.assertEqual(r.returncode,1);self.assertIn('owned by boss, a terminal that is still live',r.stderr);self.assertIn('hc kill boss',r.stderr)
+        self.assertEqual(self.task(t['id'])['owner'],'boss');self.assertNotIn('lf task takeover',self.call(cmd='status').stdout)
+        # The Boss dies; a report of its worker reaches nobody, and status says whose the tasks are.
+        self.term('boss',state='finished');self.assertEqual(self.report_as(t,'ready_for_review')['delivery'],'pending')
+        out=self.call(cmd='status',env=new).stdout
+        self.assertIn('warning: '+t['id']+', '+waiting+' are owned by boss, a Boss terminal that is gone',out);self.assertIn('lf task takeover',out)
+        r=self.cli('takeover',env=new);self.assertEqual(r['owner'],'boss2');self.assertEqual(r['taken'],[t['id'],waiting]);self.assertEqual(list(r['reports'].values()),['delivered'])
+        sent=self.calls('send')[-1];self.assertEqual(sent[1],'boss2');self.assertIn('LEXA REPORT '+t['id']+' ready_for_review',sent[-1])
+        shown=self.task(t['id']);self.assertEqual(shown['owner'],'boss2');self.assertEqual(shown['history'][-1]['kind'],'takeover');self.assertEqual(shown['history'][-1]['from'],'boss')
+        self.assertNotIn('lf task takeover',self.call(cmd='status',env=new).stdout)
+        # The new Boss now does what only the owner may; a second takeover has nothing to take.
+        self.cli('scope',t['id'],'--owns','a.txt','c.txt',env=new);self.assertEqual(self.cli('takeover',env=new)['taken'],[])
+        self.cli('cancel',waiting,env=new);self.assertEqual(self.task(waiting)['state'],'cancelled')
+        r=self.call('add','--branch','feature','--name','w-x','--brief',self.brief,'--owns','z.txt',env=new,ok=False);self.assertIn('lf task takeover',r.stderr)
     def test_ambiguous_launch_preserves_checkout_and_recovery_reattaches(self):
         key=self.add();self.call('start',key,env={'HC_EMPTY_RUN':'1'},ok=False);t=self.task(key)
         self.assertEqual(t['state'],'lost');self.assertTrue(Path(t['worktree']).is_dir());self.assertEqual(len(self.calls('run')),1)
