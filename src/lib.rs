@@ -17,7 +17,7 @@ const HELP: &str = "lf — lexa-flow, feature boss tools (run inside the project
 Team
   status                                  config, terminals, branches, tasks, features, worktrees
   team-up                                 start the merger and the dev server (safe to rerun)
-  team-down                               stop the merger and the dev server
+  team-down [--keep-dev]                  stop the merger and the dev server (or only the merger)
   restart-dev                             restart the dev server in place
   watch [minutes] | --once | --stop       watchdog: exits on a problem it has not reported yet
   babysit <terminal> [lines]              wait for an agent's turn; exit 2 when it is blocked

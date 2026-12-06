@@ -78,6 +78,8 @@ for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY PROJECT_KIND; do
   eval "n=\${#$v[@]}"; printf 'A\0%s\0%s\0' "$v" "$n"
   [ "$n" -gt 0 ] && eval "printf '%s\\0' \"\${$v[@]}\""
 done
+# COPY=() is a decision (copy nothing), not a missing key: say that it was written.
+declare -p COPY >/dev/null 2>&1 && printf 'S\0COPY_SET\0%s\0' 1
 exit 0
 "#;
 
@@ -179,7 +181,8 @@ pub fn load() -> Res<Ctx> {
         _ => "",
     };
     let mut copy = arr("COPY");
-    if copy.is_empty() {
+    // The default is for a config that does not mention COPY; `COPY=()` copies nothing.
+    if copy.is_empty() && set("COPY_SET").is_none() {
         copy = ["node_modules", ".env", ".env.local"].map(String::from).to_vec();
     }
     // PROJECT_KIND=(web backend) or PROJECT_KIND="web backend"
