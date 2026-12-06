@@ -615,7 +615,7 @@ class TaskTests(unittest.TestCase):
         for _ in range(100):
             if sum('Command: merge feature' in c[2] for c in self.calls('send'))==2:break
             time.sleep(0.05)
-        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks: 31 tests OK, the served\n  page now shows the tags\n\n❯ \n')
+        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks: 31 tests OK, the served\n  page now shows the tags\n  └ Tip: Use /vim to toggle Vim editing.\n❯ \n')
         out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,0,out);self.assertIn('MERGED: feature is in main',out);self.assertIn('merger: MERGED abc1234 — checks: 31 tests OK, the served page now shows the tags',out)
     def test_project_kind_gives_each_role_its_hints_and_no_kind_gives_none(self):
         self.launch(self.add('plain'));self.assertNotIn('Hints for this kind of project',self.calls('run')[0][-1])
@@ -785,6 +785,15 @@ class TaskTests(unittest.TestCase):
         self.term(t['terminal'],status='idle');out=self.call(b,'the format is settled',cmd='review-ok').stdout;self.assertNotIn('earlier note',out)
         self.call(b,cmd='review');task=self.calls('run')[-1][-1];self.assertIn('This is review round 2',task);self.assertIn('reviews/review-feat/tags.'+head+'.md',task)
         wt=Path(t['worktree']);self.assertEqual(wt.parent.name,'feat');self.call('--abandon',b,'w-tags',cmd='cleanup-worker');self.assertFalse(wt.parent.exists())
+    def test_help_for_one_subcommand_and_every_reason_a_task_waits(self):
+        out=self.call('accept','--help').stdout;self.assertIn('lf task accept <ID>',out);self.assertIn('accept    Boss, after the merger said MERGED',out)
+        self.assertNotIn('adopt     Boss',out);self.assertIn('(the whole text: lf task --help)',out);self.assertLess(len(out.splitlines()),8)
+        whole=self.call('--help').stdout;self.assertIn('adopt     Boss',whole);self.assertEqual(self.call('nope','--help').stdout,whole)
+        self.assertIn('check    prints',self.call('check','--help',cmd='feature').stdout);self.assertIn('lf review [branch]',self.call('feature','--help',cmd='review').stdout)
+        # A task that waits for a dependency and for a file says both, not one at a time.
+        a=self.add('first','a.txt');self.launch(a);held=self.add('holder','b.txt');self.launch(held)
+        waiting=self.add('second','b.txt',deps=[a]);r=self.cli('start',waiting)
+        self.assertEqual(r[0]['queued'],'dependencies not accepted/merged: '+a+'; parallel limit 2; file ownership held by: '+held)
     def test_review_ok_says_that_earlier_notes_stay(self):
         t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
         self.call('feature','rounding is half-even',cmd='review-ok');self.call('feature',cmd='review');self.write_review(t,'CHANGES REQUESTED');self.term('fixture-review-feature',status='done')

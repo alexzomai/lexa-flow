@@ -68,7 +68,7 @@ pub fn summary(ctx: &Ctx) -> String {
 
 /// Printed where a branch or a feature is closed: the moment a lesson is fresh.
 pub fn reminder(ctx: &Ctx, what: &str) -> String {
-    format!("lessons: {what}; if that taught something the next worker should know, keep it with `lf lessons add \"…\"` ({} kept so far)", all(ctx).len())
+    format!("lessons: {what}; if that taught something the next worker should know and no test or code now holds it, keep it with `lf lessons add \"…\"` ({} kept so far)", all(ctx).len())
 }
 
 fn save(ctx: &Ctx, text: &str) -> Res<()> {

@@ -306,8 +306,10 @@ impl<'a> Reg<'a> {
     fn reason(&self, data: &Value, id: &str) -> Res<Option<String>> {
         let task = &data["tasks"][id];
         let waiting: Vec<String> = strings(&task["depends_on"]).into_iter().filter(|k| st(&data["tasks"][k.as_str()]) != "merged").collect();
+        // Every reason at once: the Boss sees the whole order it has to wait for, not one blocker at a time.
+        let mut why = vec![];
         if !waiting.is_empty() {
-            return Ok(Some(format!("dependencies not accepted/merged: {}", waiting.join(", "))));
+            why.push(format!("dependencies not accepted/merged: {}", waiting.join(", ")));
         }
         let active: Vec<&Value> = tasks(data).filter(|t| t["id"] != id && is(t, ACTIVE)).collect();
         let legacy: Vec<String> = self
@@ -323,12 +325,15 @@ impl<'a> Reg<'a> {
             return Ok(Some(format!("legacy workers have unknown ownership; adopt them first: {}", legacy.join(", "))));
         }
         if active.len() as i64 >= self.ctx.max_parallel {
-            return Ok(Some(format!("parallel limit {}", self.ctx.max_parallel)));
+            why.push(format!("parallel limit {}", self.ctx.max_parallel));
         }
         let owns = strings(&task["owns"]);
         let conflicts: Vec<String> = active.iter().filter(|t| overlap(&owns, &strings(&t["owns"]))).map(|t| text(t, "id")).collect();
         if !conflicts.is_empty() {
-            return Ok(Some(format!("file ownership held by: {}", conflicts.join(", "))));
+            why.push(format!("file ownership held by: {}", conflicts.join(", ")));
+        }
+        if !why.is_empty() {
+            return Ok(Some(why.join("; ")));
         }
         Ok(None)
     }

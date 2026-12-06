@@ -883,8 +883,7 @@ fn wait_merged(ctx: &Ctx, m: &str, what: &str, tip: &str, base: &str) -> i32 {
         let screen = hc_read(m, 0);
         let lines: Vec<&str> = screen.lines().collect();
         let at = lines.iter().rposition(|l| l.contains(mark))?;
-        let whole: Vec<&str> = lines[at..].iter().take(4).take_while(|l| !l.trim().is_empty()).map(|l| l.trim()).collect();
-        Some(whole.join(" ").trim_start_matches(|c: char| !c.is_ascii_uppercase()).chars().take(400).collect::<String>())
+        Some(wrapped(&lines[at..]))
     };
     if over && git_ok(&ctx.repo, &["merge-base", "--is-ancestor", tip, base]) {
         println!("MERGED: {what} is in {base} ({})", short(ctx, base));
@@ -1511,6 +1510,19 @@ fn idle_min(t: &str) -> i64 {
     let Some(ms) = v["status_ms"].as_i64().or(v["created_ms"].as_i64()) else { return 0 };
     (epoch() as i64 * 1000 - ms) / 60000
 }
+/// A line of an agent's reply with the lines the screen wrapped it into: they follow it directly and
+/// start with text, not with a mark of the program's own interface (a tip, a prompt, a frame).
+fn wrapped(lines: &[&str]) -> String {
+    let mut whole = vec![lines[0].trim()];
+    for l in lines[1..].iter().take(3) {
+        let t = l.trim();
+        if !t.chars().next().is_some_and(|c| c.is_alphanumeric() || "`'\"(".contains(c)) {
+            break;
+        }
+        whole.push(t);
+    }
+    whole.join(" ").trim_start_matches(|c: char| !c.is_ascii_uppercase()).chars().take(400).collect()
+}
 /// Last line that matters on an agent's screen (a marker from our roles), for the report.
 fn last_mark(t: &str) -> String {
     let re = Regex::new(r"READY FOR REVIEW|REVIEW APPROVED|QUESTION:|NOT MERGED|MERGED [0-9a-f]").unwrap();
@@ -1518,8 +1530,7 @@ fn last_mark(t: &str) -> String {
     // A long line is wrapped on the screen: its continuation lines belong to it, up to the next empty one.
     let lines: Vec<&str> = screen.lines().collect();
     let Some(at) = lines.iter().rposition(|l| re.is_match(l)) else { return String::new() };
-    let whole: Vec<&str> = lines[at..].iter().take(4).take_while(|l| !l.trim().is_empty()).map(|l| l.trim()).collect();
-    whole.join(" ").trim_start_matches(|c: char| !c.is_ascii_uppercase()).chars().take(400).collect()
+    wrapped(&lines[at..])
 }
 /// Same screen as at the previous check while "working"? True after 3 identical screens in a row.
 fn stalled(ctx: &Ctx, t: &str) -> bool {

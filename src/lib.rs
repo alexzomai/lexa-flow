@@ -101,7 +101,9 @@ pub fn run() {
     };
     let rest = &args[1..];
     if rest.iter().any(|a| a == "--help" || a == "-h") {
-        return match help::of(cmd) {
+        // `lf task add --help` is about `add`; `lf task --help` is the whole text.
+        let sub = rest.first().filter(|a| !a.starts_with('-')).and_then(|sub| help::of_sub(cmd, sub));
+        return match sub.or_else(|| help::of(cmd).map(str::to_string)) {
             Some(text) => println!("{text}"),
             None => {
                 eprintln!("lf: unknown command: {cmd} (lf help lists them)");
