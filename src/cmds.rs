@@ -930,7 +930,7 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
         // a lesson added after that reaches none of them.
         let rounds = sget(ctx, b, "rounds").parse::<i64>().unwrap_or(0);
         if code == 0 && rounds > 1 {
-            println!("{}", crate::lessons::reminder(ctx, &format!("{b} took {rounds} review rounds (add it before `lf task accept`: the tasks it starts get the lessons there are at that moment)")));
+            println!("{}", crate::lessons::reminder(ctx, &format!("{b} took {rounds} review rounds (when tasks wait for this one, add it before `lf task accept`: they start with the lessons there are at that moment)")));
             sset(ctx, b, &[("lesson_told", "1")])?;
         }
         return Ok(code);
