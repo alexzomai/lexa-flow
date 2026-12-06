@@ -28,7 +28,8 @@ Boss. Watchdog. Run it in the background; it checks the project every N minutes 
 report only when it finds a problem it has not reported yet. Handle it, then start watch again.
 --once prints every current problem now (\"all fine\" if none).
 Problems: an agent gone, blocked or in error; a verdict the worker has not picked up; a worker idle
-10+ minutes; a merge that did not finish; an agent \"working\" with an unchanged screen for 3 checks.",
+10+ minutes; a merge that did not finish; an agent \"working\" with an unchanged screen for 3 checks in a row
+(30 minutes at the default interval).",
         "babysit" => "lf babysit <terminal> [lines]
 Boss. Waits until the agent's turn ends, then prints the tail of its screen (40 lines by default).
 Resumes the agent after a dropped API connection and waits out usage limits.
@@ -244,4 +245,24 @@ copy under the same name in ~/.config/lexa-flow/roles/ (or $LEXA_FLOW_ROLES). Fo
 its .lexa-flow/notes.md instead.",
         _ => return None,
     })
+}
+
+/// `lf task add --help`: the usage lines that name the subcommand and its own paragraph, when the
+/// command's help is laid out as `  name[, name]  text` blocks. None: print the whole help.
+pub fn of_sub(cmd: &str, sub: &str) -> Option<String> {
+    let text = of(cmd)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let names = |l: &str| -> Option<Vec<String>> {
+        let rest = l.strip_prefix("  ").filter(|r| r.starts_with(|c: char| c.is_ascii_lowercase()))?;
+        let head = rest.split("  ").next()?.split(". ").next()?;
+        let list: Vec<String> = head.split(", ").map(|n| n.trim().to_string()).collect();
+        list.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '-')).then_some(list)
+    };
+    let start = lines.iter().position(|l| names(l).is_some_and(|n| n.iter().any(|x| x == sub)))?;
+    let end = lines[start + 1..].iter().position(|l| names(l).is_some()).map_or(lines.len(), |i| start + 1 + i);
+    let first = lines.iter().position(|l| names(l).is_some()).unwrap_or(0);
+    let word = |l: &str| l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|w| w == sub);
+    let mut out: Vec<&str> = lines[..first].iter().filter(|l| l.starts_with("lf ") && word(l)).copied().collect();
+    out.extend(&lines[start..end]);
+    Some(format!("{}\n(the whole text: lf {cmd} --help)", out.join("\n")))
 }
