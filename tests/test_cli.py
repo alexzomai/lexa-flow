@@ -126,7 +126,7 @@ class TaskTests(unittest.TestCase):
     def call(self,*args,ok=True,env=None,cmd='task'):
         r=subprocess.run([BIN,cmd,*map(str,args)],cwd=self.repo,env={**self.env,**(env or {})},text=True,capture_output=True,timeout=30)
         if ok:self.assertEqual(r.returncode,0,r.stderr)
-        else:self.assertNotEqual(r.returncode,0,r.stdout)
+        elif ok is False:self.assertNotEqual(r.returncode,0,r.stdout)
         return r
     def cli(self,*args,**kw):return json.loads(self.call(*args,**kw).stdout)
     def add(self,branch='feature',owned='a.txt',deps=(),owner=None):
@@ -268,6 +268,8 @@ class TaskTests(unittest.TestCase):
         self.term('boss',state='finished');self.assertEqual(self.report_as(t,'ready_for_review')['delivery'],'pending')
         out=self.call(cmd='status',env=new).stdout
         self.assertIn('warning: '+t['id']+', '+waiting+' are owned by boss, a Boss terminal that is gone',out);self.assertIn('lf task takeover',out)
+        # A core that does not answer is not a Boss that is gone.
+        r=self.call(cmd='status',env={**new,'HC_LS_FAIL':'1'},ok=None);self.assertNotIn('a Boss terminal that is gone',r.stdout+r.stderr)
         r=self.cli('takeover',env=new);self.assertEqual(r['owner'],'boss2');self.assertEqual(r['taken'],[t['id'],waiting]);self.assertEqual(list(r['reports'].values()),['delivered'])
         sent=self.calls('send')[-1];self.assertEqual(sent[1],'boss2');self.assertIn('LEXA REPORT '+t['id']+' ready_for_review',sent[-1])
         shown=self.task(t['id']);self.assertEqual(shown['owner'],'boss2');self.assertEqual(shown['history'][-1]['kind'],'takeover');self.assertEqual(shown['history'][-1]['from'],'boss')
