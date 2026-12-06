@@ -651,6 +651,10 @@ impl<'a> Reg<'a> {
     /// Owners of unfinished tasks that are not a live agent any more, each with its tasks. A terminal
     /// `hc` no longer knows, a finished one and a bare shell are gone; anything else live still owns.
     pub fn orphaned(&self, data: &Value) -> Vec<(String, Vec<String>)> {
+        // A core that does not answer says nothing about who is gone.
+        if hc_json(&["ls", "--all", "--json"]).is_err() {
+            return vec![];
+        }
         let mut by_owner: std::collections::BTreeMap<String, Vec<String>> = Default::default();
         for t in tasks(data).filter(|t| !is(t, FINAL) && truthy(&t["owner"])) {
             by_owner.entry(text(t, "owner")).or_default().push(text(t, "id"));
