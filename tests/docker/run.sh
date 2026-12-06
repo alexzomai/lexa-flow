@@ -10,6 +10,7 @@
 #        tests/docker/run.sh screen [name] [n]  an agent's screen (default: boss, 40 lines)
 #        tests/docker/run.sh skills             is the boss role offered in the toy project only? (asks a Claude in each project)
 #        tests/docker/run.sh wait [minutes]     wait until the Boss wrote RESULT.md (default 45); keeps the token copies current
+#        tests/docker/run.sh during             run the scenario's during.sh, if it has one (in the background, beside `wait`)
 #        tests/docker/run.sh sync               copy the host's current access tokens into the sandbox again
 #        tests/docker/run.sh result             what the run left behind: git log, tasks, features, review rounds, failed lf commands
 #        tests/docker/run.sh down               remove the container and its home (credentials included)
@@ -26,6 +27,9 @@
 #   config.env   lines added to .lexa-flow/config.env  notes.md    the project's notes instead of the toy's
 #   setup.sh     run in the new repository after its first commit (other branches, a renamed base, ...)
 #   check.sh     the project's checks, for `result`
+#   during.sh    what the outside world does while the team works (an agent dies, the user changes the plan,
+#                the base moves): `run.sh during` runs it on the host, after `boss`; scenarios/lib.sh has its helpers
+#   project may be a link to another scenario's project.
 #   In config.env, __WORKER_MODEL__, __BOSS_MODEL__ and __CODEX_MODEL__ (the newest gpt-<version>-sol) are filled in.
 # Every lf command of the run is kept in /home/agent/work/lf-trace.jsonl (LEXA_FLOW_TRACE); `result` lists the failed ones.
 set -euo pipefail
@@ -94,7 +98,7 @@ import json, os, re
 ms = [m.get('slug', '') for m in json.load(open(os.path.expanduser('~/.codex/models_cache.json'))).get('models', [])]
 sol = [m for m in ms if re.fullmatch(r'gpt-[0-9.]+-sol', m)]
 print(max(sol, key=lambda m: [int(x) for x in m.split('-')[1].split('.')]) if sol else '')" 2>/dev/null || true)
-  if [ -n "$SCN" ] && [ -d "$SCN/project" ]; then cp -r "$SCN/project" "$BOX/home/work/toy"; else cp -r "$HERE/toy" "$BOX/home/work/toy"; fi
+  if [ -n "$SCN" ] && [ -d "$SCN/project" ]; then cp -rL "$SCN/project" "$BOX/home/work/toy"; else cp -r "$HERE/toy" "$BOX/home/work/toy"; fi
   find "$BOX/home/work/toy" -name __pycache__ -prune -exec rm -rf {} +
   cp "${SCN:-$HERE}/request.md" "$BOX/home/work/request.md"
   if [ -n "$SCN" ] && [ -f "$SCN/check.sh" ]; then cp "$SCN/check.sh" "$BOX/home/work/check.sh"; else echo 'python3 -m unittest discover -s tests 2>&1 | tail -3' > "$BOX/home/work/check.sh"; fi
@@ -160,6 +164,9 @@ skills)
   [[ $toy == *YES* && $other == *NO* ]] && echo "OK: the boss role is offered in the toy project only" || { echo "FAILED: expected YES in toy and NO in other"; exit 1; }
   ;;
 sh) shift; inbox "$@" ;;
+during)
+  [ -n "$SCN" ] && [ -f "$SCN/during.sh" ] || { echo "no during.sh in this scenario"; exit 0; }
+  RUN=$0 BOX=$BOX NAME=$NAME LEXA_SCENARIO=$SCENARIO bash "$SCN/during.sh" ;;
 sync) sync_creds && echo "token copies renewed" || echo "token copies are current" ;;
 wait)
   # Until the Boss wrote its report. The host's login may rotate meanwhile: renew the copies, and tell
