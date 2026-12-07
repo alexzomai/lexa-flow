@@ -95,6 +95,8 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
             history, `show` the whole task.
             Queues the task and dispatches what can run: dependencies accepted, a free slot
             (MAX_PARALLEL_WORKERS), no ownership overlap with an active task. `schedule` dispatches the queue.
+            Every launch (also one made by `accept` or `schedule`) carries `next`: the `lf babysit <worker>`
+            to run in the background, once, for that worker's whole task.
   report    Worker, from its own terminal. States: progress, ready_for_review, question, blocked, failed,
             approved, changes_requested. ready/approved need a clean checkout and changes only inside --owns;
             approved also needs an APPROVED verdict for HEAD. Saves the report, notifies the Boss, returns the size.
