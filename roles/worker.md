@@ -38,7 +38,7 @@ You are a worker on the {{PROJ}} project. You work only in your own worktree {{W
 
 Write report files outside your checkout (for example `{{REPO}}/.lexa-flow/local/<task-id>-report.md`, which git ignores) so the report itself does not dirty the code being reviewed.
 
-Briefly: what was done, the commits, how it was checked (commands, screenshots as file paths), what was not done or is doubtful, and side bugs you noticed but did not fix. Send it through the one `task report` command in your launch brief. Other states are progress, blocked and failed; never report overall Boss complete. Reports are durably retained if delivery fails; do not blindly resend an uncertain message.
+Briefly: what was done, the commits, how it was checked (commands, screenshots as file paths), what was not done or is doubtful, and side bugs you noticed but did not fix. The Boss gets the first 15 lines of the report as a message and opens the file for the rest: put first what the Boss needs to decide (the state line, what was done, what is doubtful, your question), and the output of commands and logs last. Send it through the one `task report` command in your launch brief. Other states are progress, blocked and failed; never report overall Boss complete. Reports are durably retained if delivery fails; do not blindly resend an uncertain message.
 
 Existing workers launched before durable tasks keep their old reporting contract until explicitly adopted by the Boss; never recreate or reparent them for migration.
 
