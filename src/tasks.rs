@@ -791,7 +791,8 @@ impl<'a> Reg<'a> {
         let launch = Launch { id: id.clone(), claim: claim.to_string(), resume, worktree: if resume { text(task, "worktree") } else { String::new() },
             port: if resume { text(task, "port") } else { String::new() }, base: text(task, "base"), owner: text(task, "owner"), locked };
         match cmds::mkworker(self.ctx, &text(task, "branch"), &text(task, "worker"), p(&text(task, "brief")), Some(launch)) {
-            Ok(line) => Ok(json!({"id": id, "launch": line})),
+            Ok(line) => Ok(json!({"id": id, "launch": line,
+                "next": format!("lf babysit {} — in the background, once: it watches this worker for the whole task", text(task, "worker"))})),
             Err(e) => {
                 let _guard = self.lock("registry")?;
                 let mut data = self.read()?;

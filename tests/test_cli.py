@@ -168,7 +168,9 @@ class TaskTests(unittest.TestCase):
         key=self.add();t=self.task(key);self.brief.unlink()
         self.assertIn('Fixture',Path(t['brief']).read_text());self.assertEqual(t['state'],'todo');self.assertFalse(self.calls('run'))
     def test_native_launch_and_metadata(self):
-        t=self.launch(self.add());call=self.calls('run')[0]
+        key=self.add();started=self.cli('start',key);t=self.task(key);call=self.calls('run')[0]
+        # Every launch names the one babysit its worker needs.
+        self.assertIn('lf babysit w-feature — in the background, once',json.dumps(started,ensure_ascii=False))
         self.assertEqual(call[call.index('--parent')+1],'boss');self.assertIn('--keep',call);self.assertIn('--outlive-parent',call)
         self.assertIn('lexa.task='+t['id'],call);self.assertIn('lexa.project=fixture',call);self.assertEqual(t['state'],'working')
         self.assertIn('FB_PROJ=fixture',call);self.assertIn('FB_REPO='+str(self.repo),call);self.assertIn('FB_TASK_HOME='+str(self.root/'durable'),call)
