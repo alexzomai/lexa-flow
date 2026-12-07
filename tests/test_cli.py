@@ -80,7 +80,11 @@ with open(root/'hc.lock','a') as lock:
    else:t['screen']='';t['status']['state']='working'
   if t:(root/'hc.json').write_text(json.dumps(db))
   print('')
- elif args[0]=='wait':print('')
+ elif args[0]=='wait':
+  # HC_WAIT_ENDS_TURN: the agent's turn ends while we wait.
+  t=next((v for k,v in db.items() if args[1] in [k,v.get('name')]),None)
+  if t and os.environ.get('HC_WAIT_ENDS_TURN'):t['status']['state']='idle';(root/'hc.json').write_text(json.dumps(db))
+  print('')
  else:sys.exit(4)
 '''
 
@@ -271,7 +275,7 @@ class TaskTests(unittest.TestCase):
         # A core that does not answer is not a Boss that is gone.
         r=self.call(cmd='status',env={**new,'HC_LS_FAIL':'1'},ok=None);self.assertNotIn('a Boss terminal that is gone',r.stdout+r.stderr)
         r=self.cli('takeover',env=new);self.assertEqual(r['owner'],'boss2');self.assertEqual(r['taken'],[t['id'],waiting]);self.assertEqual(list(r['reports'].values()),['delivered'])
-        sent=self.calls('send')[-1];self.assertEqual(sent[1],'boss2');self.assertIn('LEXA REPORT '+t['id']+' ready_for_review',sent[-1])
+        sent=self.calls('send')[-1];self.assertEqual(sent[1],'boss2');self.assertIn('LEXA REPORT '+t['id']+' ready_for_review',sent[-1]);self.assertTrue(sent[-1].startswith('(Not new: this report was for the Boss that is gone'))
         shown=self.task(t['id']);self.assertEqual(shown['owner'],'boss2');self.assertEqual(shown['history'][-1]['kind'],'takeover');self.assertEqual(shown['history'][-1]['from'],'boss')
         self.assertNotIn('lf task takeover',self.call(cmd='status',env=new).stdout)
         # The new Boss now does what only the owner may; a second takeover has nothing to take.
@@ -1102,7 +1106,10 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(p.returncode,0);self.assertIn('REVIEW APPROVED',out)
     def test_send_refuses_a_busy_or_dead_agent_and_babysit_waits_for_the_reply(self):
         t=self.launch(self.add());w=t['terminal']
-        r=self.run_cmd('send',w,'hello');self.assertNotEqual(r.returncode,0);self.assertIn('is working right now',r.stderr);self.assertFalse(self.calls('send'))
+        r=self.run_cmd('send',w,'hello');self.assertEqual(r.returncode,1);self.assertIn('is working right now and nothing was sent',r.stderr);self.assertFalse(self.calls('send'))
+        self.assertIn('waiting: '+w+' is still working',r.stdout);self.assertTrue(self.calls('wait'))
+        # A turn that ends while we wait: the message goes in.
+        r=self.run_cmd('send',w,'the answer',env={'HC_WAIT_ENDS_TURN':'1'});self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(self.calls('send')[-1][-1],'the answer');self.term(w,status='working')
         self.assertIn('usage',self.run_cmd('send',w).stderr)
         self.term(w,status='idle',turn=7,screen='old turn\n',after_send={'state':'idle','turn':8,'screen':'the reply\n'})
         r=self.run_cmd('send',w,'hello');self.assertEqual(r.returncode,0,r.stderr);self.assertIn('sent to',r.stdout)

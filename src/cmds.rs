@@ -521,7 +521,7 @@ fn send_checked(ctx: &Ctx, t: &str, message: &str) -> Res<()> {
         bail!("{t} is not live");
     }
     if status(t) == "working" {
-        bail!("{t} is working right now; wait for the turn to end (lf babysit {t})");
+        bail!("{t} is working right now and nothing was sent; wait for the turn to end (lf babysit {t}), then send it again");
     }
     send_text(ctx, t, message)
 }
@@ -530,6 +530,12 @@ pub fn send(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let a: Vec<String> = a.iter().filter(|x| *x != "--babysit").cloned().collect();
     if a.len() != 2 {
         bail!("usage: lf send [--babysit] <terminal> <text>");
+    }
+    // A worker's report arrives before its turn is over, so the answer to it often meets a "working"
+    // agent: wait for that turn like `review-ok` does, instead of refusing a message that is due.
+    if live(&a[0]) && status(&a[0]) == "working" {
+        println!("waiting: {} is still working; the message goes in when its turn ends (up to 2 minutes)", a[0]);
+        quiet(&["hc", "wait", &a[0], "--timeout", "120"]);
     }
     send_checked(ctx, &a[0], &a[1])?;
     take_over(ctx, &a[0]); // a babysit of the turn before this message has nothing left to report

@@ -45,7 +45,9 @@ retries); 4 replaced by a newer command: nothing to read or do, the newer one re
         "send" => "lf send [--babysit] <terminal> <text>
 Boss. Sends a message to an agent and records it so `babysit` waits for the reply turn.
 --babysit then waits for that turn itself (babysit's exit codes 0/1/2/4); run it in the background.
-Refuses when the terminal is not live or is working right now.",
+When the agent is still working (a report arrives before its turn is over), waits up to 2 minutes for
+the turn to end and sends then. Refuses (exit 1, nothing sent) when the terminal is not live or is
+still working after that: send it again later.",
         "feature" => "lf feature add <feature>
 lf feature list
 lf feature check <feature>
