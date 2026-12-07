@@ -1030,8 +1030,8 @@ class TaskTests(unittest.TestCase):
         self.term(w,status='working',turn=11);p=babysit();time.sleep(0.5);self.term(w,status='blocked',screen='Allow this command?\n');self.assertIn('BLOCKED',ended(p,2))
         # Cleanup of the worker ends a babysit that still watches it with one line and exit code 0.
         self.term(w,status='working',turn=12);p=babysit();time.sleep(0.5);(self.root/'report.md').write_text('all done\n');self.report_as(t,'approved');self.term(w,status='idle',turn=13);quiet(p,'reported')
-        self.git('merge','--no-ff','-m','merge','feature');self.call('accept',t['id']);self.call('feature','w-feature',cmd='cleanup-worker')
-        out=ended(p,0);self.assertIn('its worker was cleaned up; this babysit is over',out);self.assertEqual(len(out.strip().splitlines()),1,out)
+        self.git('merge','--no-ff','-m','merge','feature');self.call('accept',t['id']);out=self.call('feature','w-feature',cmd='cleanup-worker',env={'LEXA_FLOW_TEST_FAST':'1'}).stdout
+        self.assertIn('the `lf babysit` of w-feature (pid '+str(p.pid)+') ends with this cleanup',out);out=ended(p,0);self.assertIn('its worker was cleaned up; this babysit is over',out);self.assertEqual(len(out.strip().splitlines()),1,out)
         r=subprocess.run([BIN,'babysit','--help'],cwd=self.root,env=self.env,text=True,capture_output=True);self.assertIn('One babysit per agent',r.stdout)
     def test_the_boss_gets_the_start_of_a_report_with_its_source_and_its_file(self):
         t=self.launch(self.add());self.report.write_text('\n'.join('line %d of the report'%i for i in range(1,41))+'\n');self.report_as(t,'progress')

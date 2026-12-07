@@ -1230,9 +1230,21 @@ pub fn cleanup_worker(ctx: &Ctx, a: &[String]) -> Res<i32> {
     for x in [n, reviewer.as_str()].into_iter().filter(|x| !x.is_empty()) {
         // A babysit that still watches it ends with one line and exit code 0, not as a lost agent.
         let (key, watcher) = (term_key(x), watcher_file(ctx, x));
-        let _ = if watching(ctx, x).is_some() { std::fs::write(&watcher, CLEANED) } else { std::fs::remove_file(&watcher) };
+        let watched = watching(ctx, x);
+        let _ = if watched.is_some() { std::fs::write(&watcher, CLEANED) } else { std::fs::remove_file(&watcher) };
         quiet(&["hc", "kill", x]);
         quiet(&["hc", "rm", x]);
+        if let Some(pid) = watched {
+            // It looks at the marker every 10 seconds: wait for it, so that its end comes with this
+            // command and not minutes later as if something new had happened.
+            for _ in 0..15 {
+                if !quiet(&["kill", "-0", &pid]) {
+                    break;
+                }
+                sleep(1);
+            }
+            println!("the `lf babysit` of {x} (pid {pid}) ends with this cleanup: one line, exit code 0, nothing to read or do");
+        }
         let _ = std::fs::remove_file(ctx.sent_file(&key));
         let _ = std::fs::remove_file(ctx.state.join(format!("reported-{key}")));
     }
