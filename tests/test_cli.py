@@ -243,7 +243,11 @@ class TaskTests(unittest.TestCase):
         self.assertNotIn('warning:',self.call(cmd='status').stdout)
         conf.write_text(base+'REVIEWER_CMD=(no-such-reviewer --flag)\nMERGER_CMD=(./tools/merger.sh)\n');out=self.call(cmd='status').stdout
         self.assertIn('warning: REVIEWER_CMD starts `no-such-reviewer`, which is not on PATH',out);self.assertIn('warning: MERGER_CMD starts `./tools/merger.sh`, which is not a file in the main checkout',out)
-        self.assertNotIn('WORKER_CMD starts',out)
+        self.assertNotIn('WORKER_CMD starts',out);self.assertNotIn('WT_SETUP',out)
+        # A setup script that is not there would fail every launch; a command on PATH and a script that exists are fine.
+        conf.write_text(base+'WT_SETUP="./scripts/bootstrap.sh --fast"\n');self.assertIn('warning: WT_SETUP runs `./scripts/bootstrap.sh`, which is not in the main checkout: every worker launch will fail there',self.call(cmd='status').stdout)
+        (self.repo/'scripts').mkdir();(self.repo/'scripts/bootstrap.sh').write_text('true\n');self.assertNotIn('WT_SETUP',self.call(cmd='status').stdout)
+        conf.write_text(base+'WT_SETUP="npm ci"\n');self.assertNotIn('WT_SETUP',self.call(cmd='status').stdout)
     def test_an_empty_copy_list_copies_nothing_and_a_missing_one_keeps_the_default(self):
         (self.repo/'.env').write_text('SECRET=fixture\n');(self.repo/'.git/info/exclude').write_text('/.lexa-f*/\n/.env\n')
         t=self.launch(self.add());self.assertTrue((Path(t['worktree'])/'.env').is_file())
@@ -818,7 +822,7 @@ class TaskTests(unittest.TestCase):
         self.assertIn('lf send w-feature "REVIEW ALLOWED for feature@'+head,r.stderr);self.assertEqual(len(self.calls('send')),sends)
         state=json.loads((self.local/'state.json').read_text())['feature'];self.assertEqual(state['review_ok_sha'],head);self.assertIn('one mechanism now',state['review_notes'])
         # A report that says `For the Boss` is part of the reviewer's rules.
-        self.assertIn('a section `For the Boss` above `Coverage`: it does not block approval',self.calls('run')[-1][-1])
+        self.assertIn('a section `For the Boss` above `Coverage`: it does not block approval',self.calls('run')[-1][-1]);self.assertIn('Do not go looking for such cases',self.calls('run')[-1][-1])
     def test_the_reviewer_of_the_round_before_goes_on_until_a_new_one_is_due(self):
         self.env['REVIEWER_KEEP_ROUNDS']='3';t=self.launch(self.add());rev='fixture-review-feature'
         def round_(body,*flags,env=None,verdict='CHANGES REQUESTED'):

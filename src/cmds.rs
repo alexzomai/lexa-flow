@@ -76,6 +76,11 @@ fn config_warnings(ctx: &Ctx) -> Vec<String> {
             found.push(format!("{key} starts `{program}`, which is not {}: nothing it is for can start", if program.contains('/') { "a file in the main checkout" } else { "on PATH" }));
         }
     }
+    // WT_SETUP runs in every new worktree: a script it names by path has to be in the repository.
+    let script = ctx.wt_setup.split_whitespace().next().filter(|s| s.contains('/') && !s.contains(['$', '~', '`', '(', '"', '\'']));
+    if let Some(script) = script.filter(|s| !ctx.repo.join(s).exists()) {
+        found.push(format!("WT_SETUP runs `{script}`, which is not in the main checkout: every worker launch will fail there"));
+    }
     found
 }
 /// Prepare a new worktree: copy COPY from the main checkout, run WT_SETUP (log: setup-<name>.log).

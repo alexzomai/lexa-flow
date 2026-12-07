@@ -11,7 +11,8 @@ open tasks and open features one per line (finished ones are counted; the JSON i
 `lf feature list`), worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
 Use it after a restart or context compaction instead of relying on memory.
 Lines that start with `warning:` name what needs you: an agent program of the config that is not
-installed (a wrong flag shows only when the program starts), stray files in the main checkout (no
+installed (a wrong flag shows only when the program starts), a WT_SETUP script that is not in the
+repository, stray files in the main checkout (no
 merge into BASE happens until it is clean), tasks whose Boss is gone (`lf task takeover`), hints or lessons that grew too long.",
         "team-up" => "lf team-up
 Boss. Starts the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab) in the Boss's app space.
