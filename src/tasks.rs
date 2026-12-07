@@ -697,6 +697,8 @@ impl<'a> Reg<'a> {
             if let Some(outbox) = data["outbox"].as_object_mut() {
                 for item in outbox.values_mut().filter(|i| i["delivery"] != "delivered" && taken.iter().any(|id| i["task"] == id.as_str())) {
                     item["owner"] = json!(actor);
+                    // The new Boss may already have seen this state in `lf status`: say what the message is.
+                    item["message"] = json!(format!("(Not new: this report was for the Boss that is gone and comes to you through `lf task takeover`. The task may have moved on since; `lf task show {}` has its state now.)\n{}", text(item, "task"), text(item, "message")));
                 }
             }
             if !taken.is_empty() {
