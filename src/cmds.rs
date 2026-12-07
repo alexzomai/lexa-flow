@@ -617,7 +617,10 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if status(&w) == "working" {
         quiet(&["hc", "wait", &w, "--timeout", "120"]);
     }
-    send_checked(ctx, &w, &msg)?;
+    if let Err(e) = send_checked(ctx, &w, &msg) {
+        // The allowance is recorded and `lf review` already works: say that, not "nothing happened".
+        bail!("{b}@{head}: the review is allowed and recorded (round {rounds}), but {w} was not told: {}\nDo not run review-ok again (your note would be kept twice). When its turn ends, tell it: lf send {w} \"REVIEW ALLOWED for {b}@{head}: run `{} review` now\"", e.msg, ctx.exe);
+    }
     println!("{b}@{head}: review allowed (round {rounds}), told {w}");
     let kept = notes.lines().count() - usize::from(!note.is_empty());
     if kept > 0 {
@@ -702,7 +705,15 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let report = ctx.report_file(b);
     if report.is_file() {
         let tag = report_verdict(ctx, b).map(|(_, sha)| sha).filter(|s| !s.is_empty()).unwrap_or_else(|| epoch().to_string());
-        std::fs::rename(&report, ctx.reviews.join(format!("review-{b}.{tag}.md")))?;
+        // Two rounds on one commit (the Boss changed only the rule): the second report must not
+        // replace the first. The name stays `<sha><hex digits>`, which an older binary lists too.
+        let mut kept_as = ctx.reviews.join(format!("review-{b}.{tag}.md"));
+        let mut n = 0xa;
+        while kept_as.exists() {
+            kept_as = ctx.reviews.join(format!("review-{b}.{tag}{n:x}.md"));
+            n += 1;
+        }
+        std::fs::rename(&report, kept_as)?;
     }
     let (model, reports) = (reviewer_model(ctx), show(&report));
     let rules = render(ctx, "reviewer.md", &[("BASE", &base), ("REVIEWER", &name)])?;

@@ -796,10 +796,29 @@ class TaskTests(unittest.TestCase):
         self.assertIn('You test the result; you do not review the code.',reviewer);self.assertIn('A blocking finding is something you saw go wrong',reviewer)
         for banned in ['missing tests, test coverage, tests you would add','how you would rewrite it','Do not write how to fix it']:self.assertIn(banned,reviewer)
         for old in ['missing tests for important behaviour','what you suggest','"Suggestions"']:self.assertNotIn(old,reviewer)
-        self.assertIn('the reviewer tests the result and does not read your code for you',worker)
+        self.assertIn('the reviewer tests the result and does not read your code for you',worker);self.assertIn('The Boss gets the first 15 lines of the report as a message',worker)
         # A review that needs the running app gets the branch's port; the reviewer has none of its own.
         self.assertIn('the port of this branch is '+t['port']+'. If the app already answers there',reviewer);self.assertIn('Do not judge the branch by the main dev server: it runs main.',reviewer)
         boss=self.call('boss',cmd='playbook').stdout;self.assertIn('Read the rounds as a set',boss);self.assertIn('what will be different in the next round',boss)
+    def test_two_rounds_on_one_commit_keep_both_reports_and_a_busy_worker_is_said_truthfully(self):
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');w=t['terminal'];head=self.git('rev-parse','--short','HEAD',where=t['worktree'])
+        report=self.local/'reviews/review-feature.md'
+        for n in (1,2,3):
+            self.term(w,status='idle');self.call('feature','rule %d'%n,cmd='review-ok');self.call('feature',cmd='review')
+            report.write_text('round %d\nfeature@%s: CHANGES REQUESTED — rule %d\n'%(n,head,n))
+        self.term(w,status='idle');self.call('--force','feature','rule 4',cmd='review-ok');out=self.call('feature',cmd='review').stdout
+        kept=sorted(p.name for p in (self.local/'reviews').glob('review-feature.*.md'));self.assertEqual(kept,['review-feature.%s.md'%head,'review-feature.%sa.md'%head,'review-feature.%sb.md'%head])
+        self.assertEqual(sorted((self.local/'reviews'/k).read_text().splitlines()[0] for k in kept),['round 1','round 2','round 3'])
+        task=self.calls('run')[-1][-1];self.assertIn('This is review round 4',task)
+        for n in (1,2,3):self.assertIn('- round %d: '%n,task)
+        # The worker is busy and stays busy: the allowance is recorded, and the error says exactly that.
+        report.write_text('round 4\nfeature@%s: CHANGES REQUESTED — rule 4\n'%head);self.term(w,status='working');sends=len(self.calls('send'))
+        r=self.call('--force','feature','one mechanism now',cmd='review-ok',ok=False,env={'LEXA_FLOW_TEST_FAST':'1'});self.assertEqual(r.returncode,1)
+        self.assertIn('feature@'+head+': the review is allowed and recorded (round 5), but w-feature was not told',r.stderr);self.assertIn('Do not run review-ok again',r.stderr)
+        self.assertIn('lf send w-feature "REVIEW ALLOWED for feature@'+head,r.stderr);self.assertEqual(len(self.calls('send')),sends)
+        state=json.loads((self.local/'state.json').read_text())['feature'];self.assertEqual(state['review_ok_sha'],head);self.assertIn('one mechanism now',state['review_notes'])
+        # A report that says `For the Boss` is part of the reviewer's rules.
+        self.assertIn('a section `For the Boss` above `Coverage`: it does not block approval',self.calls('run')[-1][-1])
     def test_the_reviewer_of_the_round_before_goes_on_until_a_new_one_is_due(self):
         self.env['REVIEWER_KEEP_ROUNDS']='3';t=self.launch(self.add());rev='fixture-review-feature'
         def round_(body,*flags,env=None,verdict='CHANGES REQUESTED'):

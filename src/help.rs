@@ -154,6 +154,8 @@ does not replace an earlier one, so write only what is new. The merger gets them
 (REVIEWER_KEEP_ROUNDS above 1): a second opinion.
 --babysit then watches the worker like `lf babysit <worker>` (exit codes 0/1/2/4; run it in the
 background), unless a babysit already watches it: then it says so and returns at once.
+Exit code 1 with `allowed and recorded … but <worker> was not told`: the worker was busy for 2 minutes
+or is gone. The allowance stands; send the worker the one line the error gives, do not run review-ok again.
 Exit code 3: this would exceed MAX_REVIEW_ROUNDS; the earlier verdicts are printed. Tell the user what keeps
 failing and what will be different in this round; --force only after they agree, and with that
 answer as the note: a round past the limit without a note is refused (exit 1). The note is kept with
