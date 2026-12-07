@@ -18,8 +18,8 @@
 - Report what you ran on a sample and what has not been run in full.
 
 ## Reviewer
-- Joins that multiply or drop rows, wrong keys, time zones, a date range that is off by one.
-- Train and test really separate; metrics computed on the right split.
-- Reproduce the headline number on the sample if you can.
-- Bad rows handled silently (dropped, filled) should be counted and reported, not hidden.
-- Cost: a query or a job that scans far more than it needs.
+- Run the pipeline or the query on the sample the notes name and compare the result with what the task says it should be.
+- Count rows in and rows out at every step you can run: a join that multiplies or drops rows shows there.
+- The edges of the dates the task names: time zones, the first and the last day of the range.
+- Reproduce the headline number on the sample if you can; say in `Coverage` if you could not.
+- Feed it the bad rows the project really gets (empty fields, duplicates): are they counted and reported, or do they vanish?

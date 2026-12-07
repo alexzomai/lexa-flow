@@ -18,8 +18,9 @@
 - If the project supports several browsers, say which ones you ran.
 
 ## Reviewer
-- Permissions and host access: is each one needed?
-- Data taken from pages and where it goes; anything sent off the device needs a reason in the task.
-- Messages from pages or other extensions are untrusted input.
-- innerHTML and script injection in content scripts and extension pages.
-- Listeners registered asynchronously, or state kept in memory, in a service worker.
+- Load the built extension in a browser and use the changed feature on the pages the task names.
+- See which permissions and hosts the installed extension asks for: each needs a use in the task.
+- Watch what leaves the browser while you use it (the network panel): anything sent off the device needs a reason in the task.
+- If the feature reads from pages, try a page that gives it unexpected content or messages.
+- Let the service worker sleep and restart the browser: does the feature still work afterwards?
+- If you cannot load the extension, say so first in `Coverage`.

@@ -39,7 +39,7 @@ One agent in one checkout is a bottleneck: it works on one thing at a time, revi
 - **You** talk only to the boss: what to build, and whether the result is right.
 - **The boss** plans, hands out tasks, gates reviews and merges. It never writes product code.
 - **Workers** build features in parallel, each in its own branch, worktree, port and app space.
-- **Reviewers** are a different model (Codex), started fresh for every round, so they have no stake in the code.
+- **Reviewers** are a different model (Codex), started fresh for every round, so they have no stake in the code. They test the result by using it (the page in a browser, the endpoints, the commands) and do not review the code: how it is written and tested is between the worker and the boss.
 - **The merger** is the only agent that touches the main branch.
 
 Every handoff is checked by the tool, not by trust: a review only runs for the exact commit the boss allowed, and a merge only happens when the verdict matches the branch's current HEAD.
@@ -49,13 +49,13 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 - **Durable task registry and queue.** Stable IDs, copied briefs, explicit file ownership, dependencies and a parallel limit. Dependencies release only after reviewed work is actually merged and accepted by the Boss. One worker report command saves evidence and notifies the recorded owner; recovery is inspection-first and never duplicates live workers. See [TASKS.md](TASKS.md) for the CLI and migration contract.
 
 - **Small slices, not one big branch.** A feature gets an integration branch (`lf feature add`) and is built as small slices (`lf task add --into`), each with its own worker, review and merge. Independent slices run in parallel; the feature reaches `BASE` once, when every slice is in. The project sets how deep features are cut (`SLICE_DEPTH`), and a branch that outgrows `MAX_SLICE_LINES` is flagged to the boss.
-- **Any kind of project, with hints for yours.** The loop is the same for a web app, a CLI or a data pipeline. `PROJECT_KIND` adds hints for that kind (what to check on a phone and on a desktop, how to cut the work, what a reviewer should look at). They are suggestions: the agents decide what applies. The boss can disagree with one, tell you, and edit a copy for that project (`lf hints`).
+- **Any kind of project, with hints for yours.** The loop is the same for a web app, a CLI or a data pipeline. `PROJECT_KIND` adds hints for that kind (what to check on a phone and on a desktop, how to cut the work, what a reviewer should try). They are suggestions: the agents decide what applies. The boss can disagree with one, tell you, and edit a copy for that project (`lf hints`).
 - **Lessons from earlier tasks.** When a task taught something the next worker would have to find out again (where a solution already lives, an approach that failed), the boss keeps it with `lf lessons add`. Every worker and reviewer gets the list, so a solved problem is not solved twice.
 - **Parallel workers.** `lf mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
-- **Cross-model review.** Each review gets a new Codex reviewer in a pane beside the worker. The worker reads the verdict and fixes findings itself.
+- **Cross-model review of the result.** Each review gets a new Codex reviewer in a pane beside the worker. It uses what the branch changes as the task asks it to work and reports what it saw go wrong, not how to rewrite the code or which tests to add. The worker reads the verdict and fixes findings itself.
 - **Commit-pinned verdicts.** `lf verdict` returns `APPROVED`, `STALE` (the base changed the same files) or `NONE`, and `lf merge` refuses anything but `APPROVED` for the current HEAD.
 - **Bounded review loops.** After `MAX_REVIEW_ROUNDS` the boss stops and asks you instead of looping forever. A review that ended without a verdict (the reviewer crashed) is not a round.
-- **Self-healing babysitting.** `babysit` waits for an agent's turn to end, resumes dropped API connections, waits out usage limits and flags agents blocked on a prompt.
+- **Self-healing babysitting.** One `babysit` watches a worker for its whole task: it resumes dropped API connections, waits out usage limits, and ends only when the worker needs the boss (blocked on a prompt, gone, or a turn that ended without a report). A report the boss already received wakes nobody a second time.
 - **Safe cleanup.** `lf cleanup-worker` runs every check before deleting anything and refuses unmerged branches or dirty worktrees.
 - **Survives restarts.** Branch state (worker, port, reviewer, reviewed SHA, round, phase) lives in `state.json`; `lf status` rebuilds the picture after a crash or context compaction.
 - **OpenSpec-native.** One change per worker, and for a sliced feature one change with a `tasks.md` section per slice. Reviewers run `openspec validate --strict`, and merged but unarchived changes become your "to check" list.
@@ -182,7 +182,7 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 | `lf task takeover` | boss | a Boss that replaces a lost one takes its unfinished tasks and undelivered reports; refused while that Boss is live |
 | `lf task adopt <branch> --worktree <path> --owns <path>... --brief <file>` | boss | register a branch whose worktree exists and whose worker is gone as a lost task, without starting anything; `resume` then puts a worker into it |
 | `lf mkworker <branch> <name> <task>` | boss | direct launch, registered with conservative whole-repo ownership |
-| `lf babysit <name>` | boss | waits for an agent's turn, recovers from drops, detects blocks |
+| `lf babysit <name>` | boss | watches a worker for its whole task and ends when it needs the boss; recovers from drops, detects blocks |
 | `lf send <name> <text>` | boss | messages an agent so babysit waits for the reply |
 | `lf review-ok <branch>` | boss | allows a review of exactly the current HEAD |
 | `lf review` | worker | starts a fresh Codex reviewer beside itself |
@@ -235,7 +235,7 @@ Yes, that is the default: `lf install-skill` in the project folder installs the 
 <details>
 <summary><b>Do I need OpenSpec?</b></summary>
 
-No. Without it, workers use plain branches and reviewers check the diff and run the project's tests, linter and build without a spec. The boss offers OpenSpec once and remembers if you decline.
+No. Without it, workers use plain branches and reviewers try the result and run the project's tests, linter and build without a spec. The boss offers OpenSpec once and remembers if you decline.
 </details>
 
 <details>

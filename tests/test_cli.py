@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import fcntl
 import tempfile
 import unittest
 
@@ -122,9 +123,12 @@ class TaskTests(unittest.TestCase):
         self.report=self.root/'report.md';self.report.write_text('Fixture evidence and checks.')
     def tearDown(self):self.tmp.cleanup()
     def db(self,value=None):
+        # Under the fake hc's own lock: a babysit that polls it must never read half a file.
         path=self.root/'hc.json'
-        if value is not None:path.write_text(json.dumps(value))
-        return json.loads(path.read_text())
+        with open(self.root/'hc.lock','a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            if value is not None:path.write_text(json.dumps(value))
+            return json.loads(path.read_text())
     def git(self,*args,where=None):
         return subprocess.check_output(['git','-C',str(where or self.repo),*args],env=self.env,text=True,stderr=subprocess.STDOUT).strip()
     def call(self,*args,ok=True,env=None,cmd='task'):
@@ -576,7 +580,7 @@ class TaskTests(unittest.TestCase):
     def test_review_without_a_verdict_is_not_a_round_and_any_reviewer_program_works(self):
         conf=self.conf;conf.write_text(conf.read_text()+'MAX_REVIEW_ROUNDS=1\nREVIEWER_MODEL=none\nREVIEWER_CMD=(other-reviewer --flag)\n')
         t=self.ready();self.call('feature',cmd='review');call=self.calls('run')[-1]
-        self.assertEqual(call[call.index('other-reviewer'):-1],['other-reviewer','--flag']);self.assertNotIn('--add-dir',call);self.assertIn('Review the branch feature',call[-1])
+        self.assertEqual(call[call.index('other-reviewer'):-1],['other-reviewer','--flag']);self.assertNotIn('--add-dir',call);self.assertIn('Check the branch feature',call[-1])
         # the reviewer died without a report: the retry is still round 1, within the limit of 1
         out=self.call('feature',cmd='review-ok').stdout;self.assertIn('round 1',out);self.assertIn('lf babysit w-feature',out);self.call('feature',cmd='review')
         head=self.git('rev-parse','HEAD',where=t['worktree']);(self.local/'reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
@@ -611,12 +615,12 @@ class TaskTests(unittest.TestCase):
         def review(extra):
             conf.write_text(base+extra);t=self.ready() if not hasattr(self,'_t') else self._t;self._t=t
             self.call('feature',cmd='review-ok');self.call('feature',cmd='review');c=self.calls('run')[-1];return c[c.index('env')+4:]
-        c=review('');self.assertEqual(c[:6],['codex','--no-daemon','-s','workspace-write','-a','never']);self.assertEqual(c[6],'-m');self.assertEqual(c[8],'--add-dir');self.assertIn('Review the branch',c[-1])
+        c=review('');self.assertEqual(c[:6],['codex','--no-daemon','-s','workspace-write','-a','never']);self.assertEqual(c[6],'-m');self.assertEqual(c[8],'--add-dir');self.assertIn('Check the branch',c[-1])
         c=review('REVIEWER_CMD=(env X=1 /opt/bin/claude --permission-mode auto)\nREVIEWER_MODEL=claude-opus-5-5\n')
-        self.assertEqual(c[:7],['env','X=1','/opt/bin/claude','--permission-mode','auto','--model','claude-opus-5-5']);self.assertIn('Review the branch',c[7]);self.assertEqual(c[8],'--add-dir')
-        c=review('REVIEWER_CMD=(claude)\n');self.assertIn('Review the branch',c[1]);self.assertNotIn('--model',c)
+        self.assertEqual(c[:7],['env','X=1','/opt/bin/claude','--permission-mode','auto','--model','claude-opus-5-5']);self.assertIn('Check the branch',c[7]);self.assertEqual(c[8],'--add-dir')
+        c=review('REVIEWER_CMD=(claude)\n');self.assertIn('Check the branch',c[1]);self.assertNotIn('--model',c)
         c=review('REVIEWER_CMD=(wrapper.sh)\nREVIEWER_HARNESS=codex\nREVIEWER_MODEL=gpt-x\n');self.assertEqual(c[:3],['wrapper.sh','-m','gpt-x'])
-        c=review('REVIEWER_CMD=(my-agent --out {reviews} --prompt {prompt} --yes)\n');self.assertEqual(c[0:2],['my-agent','--out']);self.assertTrue(c[2].endswith('/reviews'));self.assertIn('Review the branch',c[4]);self.assertEqual(c[5:],['--yes'])
+        c=review('REVIEWER_CMD=(my-agent --out {reviews} --prompt {prompt} --yes)\n');self.assertEqual(c[0:2],['my-agent','--out']);self.assertTrue(c[2].endswith('/reviews'));self.assertIn('Check the branch',c[4]);self.assertEqual(c[5:],['--yes'])
         conf.write_text(base+'WORKER_CMD=(my-agent run --task {prompt} --yes)\nREVIEWER_HARNESS=other\n')
         out=self.call(cmd='status').stdout;self.assertIn('Agents: worker other (my-agent run',out);self.assertIn('reviewer other',out)
         self.launch(self.add('second','b.txt'));c=self.calls('run')[-1];i=c.index('my-agent');self.assertEqual(c[i:i+3],['my-agent','run','--task']);self.assertEqual(c[i+4:],['--yes'])
@@ -698,10 +702,10 @@ class TaskTests(unittest.TestCase):
         t=self.launch(self.add('feature','b.txt'));prompt=self.calls('run')[1][-1]
         self.assertIn('## Hints for this kind of project (web, cli)',prompt);self.assertIn('not rules',prompt);self.assertIn('you decide',prompt)
         self.assertIn('a phone width (about 375 px)',prompt);self.assertIn('Exit code 0 only on success',prompt)   # worker hints of both kinds
-        self.assertNotIn('look for XSS',prompt);self.assertNotIn('Cut along the request path',prompt)             # not the reviewer's or the Boss's
+        self.assertNotIn('it must come back as text',prompt);self.assertNotIn('Cut along the request path',prompt)             # not the reviewer's or the Boss's
         self.assertLess(prompt.index('## Hints for this kind'),prompt.index('Fixture bounded task'))
         self.change(t,file='b.txt');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
-        review=self.calls('run')[2][-1];self.assertIn('look for XSS',review);self.assertNotIn('a phone width (about 375 px)',review)
+        review=self.calls('run')[2][-1];self.assertIn('it must come back as text',review);self.assertNotIn('a phone width (about 375 px)',review)
         # a scalar with spaces works too; the config can turn the hints off again
         conf.write_text(conf.read_text().replace('PROJECT_KIND=(web cli)','PROJECT_KIND="web  backend"'));self.assertIn('Kind: web, backend',self.call(cmd='status').stdout)
     def test_unknown_kind_is_refused_and_a_kind_of_your_own_works(self):
@@ -756,7 +760,7 @@ class TaskTests(unittest.TestCase):
         self.assertIn('Review rounds so far: 1, 1 asked for changes:\n  round 1: feature@'+sha1+': CHANGES REQUESTED — misses the create path',got);self.assertNotIn('Before you allow',got)
         kept=self.local/'reviews'/('review-feature.'+sha1+'.md');self.assertTrue(kept.exists())
         self.assertIn('This is review round 2 of this branch.',second);self.assertIn('- round 1: '+str(kept)+' — feature@'+sha1+': CHANGES REQUESTED — misses the create path',second)
-        self.assertIn('`git diff '+sha1+'..'+sha2[:7]+'` is what the worker changed since',second);self.assertIn('Review the fixes themselves as new code',second);self.assertIn('`Pattern: ',second)
+        self.assertIn('`git diff '+sha1+'..'+sha2[:7]+'` is what the worker changed since',second);self.assertIn('Repeat what failed in the last one, step for step',second);self.assertIn('a fix is where the next failure comes from',second);self.assertIn('`Pattern: ',second)
         # The third report shows both rounds, the reviewer's own Pattern line, and the question to answer first.
         (self.local/'reviews/review-feature.md').write_text('findings\n**Pattern: every round finds one more lifecycle path without cleanup**\n\nfeature@'+sha2+': CHANGES REQUESTED — misses the delete path\n')
         got,third,sha3=round_('disable\n')
@@ -767,7 +771,12 @@ class TaskTests(unittest.TestCase):
         self.change(t,body='again\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
         r=self.call('feature',cmd='review-ok',ok=False,env={'MAX_REVIEW_ROUNDS':'3'});self.assertEqual(r.returncode,3)
         self.assertIn('this would be review round 4 (limit 3)',r.stderr);self.assertIn('what will be different',r.stderr);self.assertIn('Review rounds so far: 3, 3 asked for changes:',r.stderr);self.assertIn('  round 3: feature@'+sha3,r.stderr)
-        self.assertEqual(self.call('--force','feature',cmd='review-ok',env={'MAX_REVIEW_ROUNDS':'3'}).returncode,0)
+        # A round past the limit needs its reason, and the reason stays with the branch.
+        r=self.call('--force','feature',cmd='review-ok',ok=False,env={'MAX_REVIEW_ROUNDS':'3'});self.assertEqual(r.returncode,1)
+        self.assertIn('round 4 is past MAX_REVIEW_ROUNDS=3, and a forced round needs its reason as the note',r.stderr);self.assertNotIn('REVIEW ALLOWED',self.calls('send')[-1][-1].split('round 4')[0][-40:])
+        sends=len(self.calls('send'));self.assertEqual(self.call('--force','feature','the worker now tests every path of the table',cmd='review-ok',env={'MAX_REVIEW_ROUNDS':'3'}).returncode,0)
+        self.assertEqual(len(self.calls('send')),sends+1);self.assertIn('- round 4 (allowed past the limit of 3): the worker now tests every path of the table',json.loads((self.local/'state.json').read_text())['feature']['review_notes'])
+        # --force where no limit is passed needs no reason.
     def test_reviews_of_an_earlier_branch_with_the_same_name_are_not_this_branchs_rounds(self):
         (self.local/'reviews').mkdir(parents=True,exist_ok=True);(self.local/'reviews/review-feature.abc1234.md').write_text('feature@abc1234: CHANGES REQUESTED — an old life of this name\n')
         t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
@@ -776,8 +785,16 @@ class TaskTests(unittest.TestCase):
     def test_roles_ask_for_a_complete_review_and_for_fixing_the_kind_of_mistake(self):
         t=self.launch(self.add());worker=self.calls('run')[-1][-1]
         self.assertIn('fix the kind, not the example',worker);self.assertIn('do not patch once more',worker)
-        self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
-        reviewer=self.calls('run')[-1][-1];self.assertIn('Be complete: this review should be the last one',reviewer);self.assertIn('a `Coverage` section',reviewer)
+        self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        # A watcher file left by a babysit that is gone, with a pid that now belongs to another program, is not a babysit.
+        (self.local/'babysit-w-feature').write_text('%d-1'%os.getpid());out=self.call('feature',cmd='review-ok').stdout;self.call('feature',cmd='review')
+        self.assertIn('next: nothing watches w-feature now; start `lf babysit w-feature` in the background',out)
+        reviewer=self.calls('run')[-1][-1];self.assertIn('Be complete: this check should be the last one',reviewer);self.assertIn('a `Coverage` section',reviewer)
+        # The reviewer tests the result by using it. The code, a rewrite of it and its tests are not its matter.
+        self.assertIn('You test the result; you do not review the code.',reviewer);self.assertIn('A blocking finding is something you saw go wrong',reviewer)
+        for banned in ['missing tests, test coverage, tests you would add','how you would rewrite it','Do not write how to fix it']:self.assertIn(banned,reviewer)
+        for old in ['missing tests for important behaviour','what you suggest','"Suggestions"']:self.assertNotIn(old,reviewer)
+        self.assertIn('the reviewer tests the result and does not read your code for you',worker)
         # A review that needs the running app gets the branch's port; the reviewer has none of its own.
         self.assertIn('the port of this branch is '+t['port']+'. If the app already answers there',reviewer);self.assertIn('Do not judge the branch by the main dev server: it runs main.',reviewer)
         boss=self.call('boss',cmd='playbook').stdout;self.assertIn('Read the rounds as a set',boss);self.assertIn('what will be different in the next round',boss)
@@ -785,7 +802,7 @@ class TaskTests(unittest.TestCase):
         self.env['REVIEWER_KEEP_ROUNDS']='3';t=self.launch(self.add());rev='fixture-review-feature'
         def round_(body,*flags,env=None,verdict='CHANGES REQUESTED'):
             self.change(t,body=body);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
-            self.call(*flags,'feature',cmd='review-ok');runs,sends=len(self.calls('run')),len([c for c in self.calls('send') if c[1]==rev])
+            self.call(*flags,'feature',*(['what is different: '+body.strip()] if '--force' in flags else []),cmd='review-ok');runs,sends=len(self.calls('run')),len([c for c in self.calls('send') if c[1]==rev])
             out=self.call('feature',cmd='review',env=env).stdout;head=self.git('rev-parse','HEAD',where=t['worktree'])
             if verdict:(self.local/'reviews/review-feature.md').write_text('findings\nfeature@'+head+': '+verdict+' — '+body.strip()+'\n')
             if rev in [v.get('name') for v in self.db().values()]:self.term(rev,status='done')  # what hc calls an agent whose turn ended
@@ -795,7 +812,7 @@ class TaskTests(unittest.TestCase):
         out,started,told,sha1=round_('one\n');self.assertEqual((started,told),(1,[]));first=address()
         # Rounds 2 and 3: the same reviewer, in its terminal, with the round's task; nothing is started or closed.
         out,started,told,sha2=round_('two\n');self.assertEqual((started,len(told)),(0,1));self.assertEqual(address(),first);self.assertFalse(self.calls('kill'))
-        self.assertIn('Next round of your review, in this same terminal.',told[0]);self.assertIn('Review the branch feature at HEAD '+sha2[:7],told[0])
+        self.assertIn('Next round of your review, in this same terminal.',told[0]);self.assertIn('Check the branch feature at HEAD '+sha2[:7],told[0])
         self.assertIn('This is review round 2 of this branch.',told[0]);self.assertIn('`git diff '+sha1+'..'+sha2[:7]+'`',told[0])
         self.assertIn('the reviewer of the round before, its round 2 of 3; round 2',out);self.assertTrue((self.local/'reviews'/('review-feature.'+sha1+'.md')).exists())
         self.assertEqual(json.loads((self.local/'state.json').read_text())['feature']['review_sha'],sha2[:7])
@@ -809,12 +826,12 @@ class TaskTests(unittest.TestCase):
         out,started,told,_=round_('six\n','--force');self.assertEqual((started,len(told)),(0,1));self.assertEqual(address(),third)
         # A reviewer that is busy, gone or left no verdict is replaced; REVIEWER_KEEP_ROUNDS=1 is a new reviewer every round.
         self.change(t,body='seven\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.term(rev,status='working')
-        self.call('--force','feature',cmd='review-ok');out=self.call('feature',cmd='review').stdout;self.assertIn('a new reviewer: the previous reviewer is busy or blocked',out)
+        self.call('--force','feature','the reviewer is stuck',cmd='review-ok');out=self.call('feature',cmd='review').stdout;self.assertIn('a new reviewer: the previous reviewer is busy or blocked',out)
         self.write_review(t,'CHANGES REQUESTED');self.term(rev,status='idle',state='finished')
         out,started,told,_=round_('eight\n','--force');self.assertEqual((started,told),(1,[]));self.assertIn('a new reviewer: the previous reviewer is gone',out)
         out,started,told,_=round_('nine\n','--force',env={'REVIEWER_KEEP_ROUNDS':'1'});self.assertEqual((started,told),(1,[]));self.assertNotIn('a new reviewer:',out)
         out,started,told,_=round_('ten\n','--force',verdict=None);self.assertEqual((started,len(told)),(0,1))
-        self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.term(rev,status='idle');self.call('--force','feature',cmd='review-ok')
+        self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.term(rev,status='idle');self.call('--force','feature','once more',cmd='review-ok')
         out=self.call('feature',cmd='review').stdout;self.assertIn('a new reviewer: the previous reviewer did not finish its round',out)
     def test_by_default_every_round_gets_a_new_reviewer(self):
         t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
@@ -979,19 +996,57 @@ class TaskTests(unittest.TestCase):
         self.assertNotIn('lessons:',self.call('sber-orders','w-sber-orders',cmd='cleanup-worker').stdout)   # one round: nothing to remind of
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','feature','sber')
         out=self.call('cleanup','sber',cmd='feature').stdout;self.assertIn('lessons: the feature sber is done',out);self.assertIn('(0 kept so far)',out)
-    def test_a_newer_command_replaces_an_older_babysit(self):
-        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');w=t['terminal'];fast={**self.env,'LEXA_FLOW_TEST_FAST':'1'}
-        def waiting():   # a babysit that keeps waiting: the agent's own background command still runs
-            self.term(w,status='idle',screen='waiting\n  1 shell still running\n');p=subprocess.Popen([BIN,'babysit',w],cwd=self.repo,env=fast,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-            time.sleep(1);self.assertIsNone(p.poll());return p
-        def replaced(p):
-            out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,4);self.assertIn('replaced',out);self.assertNotIn('shell still running',out);self.assertEqual(len(out.strip().splitlines()),1,out)
-        old=waiting();self.call(w,'please look at the report',cmd='send');replaced(old)             # send
-        old=waiting();self.call('feature',cmd='review-ok');replaced(old)                            # review-ok
-        old=waiting();new=subprocess.Popen([BIN,'babysit',w],cwd=self.repo,env=fast,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE);replaced(old)   # a second babysit
-        self.assertIsNone(new.poll());self.term(w,turn=9,screen='REVIEW APPROVED feature@abc\n');out,_=new.communicate(timeout=30)
-        self.assertEqual(new.returncode,0);self.assertIn('REVIEW APPROVED feature@abc',out);self.assertNotIn('replaced',out)   # the newest one reports as usual
+    def test_one_babysit_watches_a_worker_for_its_whole_task_and_ends_only_when_the_boss_is_needed(self):
+        t=self.launch(self.add());self.change(t);w=t['terminal'];fast={**self.env,'LEXA_FLOW_TEST_FAST':'1'}
+        def babysit():
+            return subprocess.Popen([BIN,'babysit',w],cwd=self.repo,env=fast,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        def quiet(p,why):
+            time.sleep(1.2);self.assertIsNone(p.poll(),why)
+        def ended(p,code):
+            out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,code,out);return out
+        p=babysit();quiet(p,'the worker is working')
+        # The turn ends with a report the Boss received: that report is the news, babysit says nothing.
+        self.report_as(t,'ready_for_review');self.term(w,status='idle',turn=2,screen='READY FOR REVIEW\n');quiet(p,'a turn that ended with a delivered report is not news')
+        # review-ok and send do not end it, and their --babysit starts no second one.
+        out=self.call('feature',cmd='review-ok').stdout;self.assertIn('is watched by the running `lf babysit` (pid '+str(p.pid)+')',out)
+        self.term(w,status='idle');out=self.run_cmd('review-ok','--babysit','feature').stdout;self.assertIn('already watched by a running `lf babysit` (pid '+str(p.pid)+')',out);self.assertIn('No second one was started',out)
+        self.term(w,status='idle');out=self.run_cmd('send','--babysit',w,'one more thing').stdout;self.assertIn('No second one was started',out);quiet(p,'review-ok and send leave the babysit alone')
+        # The review turn ends with the next report: quiet again. A second babysit of the same agent replaces the first (exit 4).
+        self.term(w,status='working',turn=3);time.sleep(0.5);head=self.git('rev-parse','HEAD',where=t['worktree'])
+        (self.local/'reviews').mkdir(parents=True,exist_ok=True);(self.local/'reviews/review-feature.md').write_text('feature@'+head+': APPROVED — ok\n');self.report_as(t,'approved')
+        self.term(w,status='done',turn=4,screen='REVIEW APPROVED\n');quiet(p,'the approved report is the news')
+        new=babysit();out=ended(p,4);self.assertIn('replaced',out);self.assertEqual(len(out.strip().splitlines()),1,out);quiet(new,'the newer babysit goes on')
+        # A turn that ends without a report: the Boss has to look, with the screen.
+        self.call(w,'please also update the README',cmd='send');self.term(w,status='working',turn=5);time.sleep(0.5);self.term(w,status='idle',turn=6,screen='I updated the README.\n')
+        out=ended(new,0);self.assertIn('the turn ended without a report to you ('+t['id']+')',out);self.assertIn('I updated the README.',out)
+        # A report that could not be delivered is said so.
+        self.term(w,status='working',turn=7);p=babysit();time.sleep(0.5);self.report_as(t,'question',HC_SEND_FAIL='1');self.term(w,status='idle',turn=8,screen='QUESTION: which port?\n')
+        out=ended(p,0);self.assertIn('its report `question` did not reach you ('+t['id']+')',out);self.assertIn('lf task deliver',out)
+        # A progress report does not count as the word on a finished turn; a blocked agent still ends it with 2.
+        self.term(w,status='working',turn=9);p=babysit();time.sleep(0.5);(self.root/'report.md').write_text('half way\n');self.report_as(t,'progress');self.term(w,status='idle',turn=10,screen='half way\n')
+        self.assertIn('the turn ended without a report to you',ended(p,0))
+        # A babysit started on a worker whose last turn ended without a report says so at once.
+        self.assertIn('the turn ended without a report to you',ended(babysit(),0))
+        self.term(w,status='working',turn=11);p=babysit();time.sleep(0.5);self.term(w,status='blocked',screen='Allow this command?\n');self.assertIn('BLOCKED',ended(p,2))
+        # Cleanup of the worker ends a babysit that still watches it with one line and exit code 0.
+        self.term(w,status='working',turn=12);p=babysit();time.sleep(0.5);(self.root/'report.md').write_text('all done\n');self.report_as(t,'approved');self.term(w,status='idle',turn=13);quiet(p,'reported')
+        self.git('merge','--no-ff','-m','merge','feature');self.call('accept',t['id']);self.call('feature','w-feature',cmd='cleanup-worker')
+        out=ended(p,0);self.assertIn('its worker was cleaned up; this babysit is over',out);self.assertEqual(len(out.strip().splitlines()),1,out)
         r=subprocess.run([BIN,'babysit','--help'],cwd=self.root,env=self.env,text=True,capture_output=True);self.assertIn('One babysit per agent',r.stdout)
+    def test_the_boss_gets_the_start_of_a_report_with_its_source_and_its_file(self):
+        t=self.launch(self.add());self.report.write_text('\n'.join('line %d of the report'%i for i in range(1,41))+'\n');self.report_as(t,'progress')
+        got=self.calls('send')[-1][-1].splitlines();stored=self.task(t['id'])['report']
+        self.assertEqual(got[0],'LEXA REPORT '+t['id']+' progress feature');self.assertEqual(got[1],"From the worker w-feature through lf: an agent's report (evidence to check), not a message from the user.")
+        self.assertEqual(got[2],'Report: '+stored);self.assertEqual(got[3:18],['line %d of the report'%i for i in range(1,16)]);self.assertEqual(got[18:],['… (25 more of 40 lines: read the report file)'])
+        self.assertEqual(len(Path(stored).read_text().splitlines()),40)   # the file has all of it
+        # A short report goes whole; one enormous line is cut.
+        self.report.write_text('QUESTION: which port?\n');self.report_as(t,'question');got=self.calls('send')[-1][-1];self.assertTrue(got.endswith('\nQUESTION: which port?'));self.assertNotIn('more of',got)
+        self.report.write_text('x'*5000+'\nsecond\n');self.report_as(t,'progress');got=self.calls('send')[-1][-1];self.assertIn('x'*1500+'\n… (2 more of 2 lines',got);self.assertNotIn('x'*1501,got)
+    def test_a_babysit_of_an_agent_without_a_task_ends_when_its_turn_ends(self):
+        self.call(cmd='team-up');m='fixture-merger';self.term(m,status='working')
+        p=subprocess.Popen([BIN,'babysit',m],cwd=self.repo,env={**self.env,'LEXA_FLOW_TEST_FAST':'1'},text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        time.sleep(1);self.assertIsNone(p.poll());self.term(m,status='idle',turn=3,screen='MERGED abc1234\n');out,_=p.communicate(timeout=30)
+        self.assertEqual(p.returncode,0);self.assertIn('MERGED abc1234',out);self.assertNotIn('without a report',out)
     def test_project_files_live_in_the_repository(self):
         (self.repo/'.git/info/exclude').write_text('')   # here git sees .lexa-flow/, as in a real project
         del self.env['FB_TASK_HOME'];t=self.launch(self.add());home=self.repo/'.lexa-flow'

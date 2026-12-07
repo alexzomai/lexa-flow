@@ -17,8 +17,8 @@
 - Machine-readable output (`--json`) is a contract too: add fields, do not rename them.
 
 ## Reviewer
-- Run the commands from the help text and the README as written: an example that does not work is a defect.
-- Compare flags, output and exit codes with the previous behaviour: is anything a script relies on different now?
-- Destructive actions need a confirmation or a dry run, and must not be the default.
-- Input that reaches a shell, a path or a format string.
-- Tests that run the real binary for the main case and for the failures.
+- Run the commands from the help text and the README as written: an example that does not work is a finding.
+- Compare flags, output and exit codes with the previous behaviour (run the base version beside it): is anything a script relies on different now?
+- Try the failures: a missing file, a wrong flag, no permission, empty input. A traceback where the task wants a message is a finding.
+- A destructive action: try it on a scratch copy. It needs a confirmation or a dry run, and must not be the default.
+- File names and arguments with spaces, quotes and a leading dash.

@@ -20,10 +20,9 @@
 - New configuration gets a default or a clear startup error, and a line in the project's example config.
 
 ## Reviewer
-- Compare the change with the contract: does an existing client still get what it got before?
-- Authorization on every new path, checked against the object on the server, not against an id the client sent.
-- Injection (SQL, shell, templates, paths) wherever input reaches a query or a command.
-- Migration safety: reversible or at least safe to run again, no data loss, works with the previous version of the code.
-- Error handling around outgoing calls and transactions: partial writes, double processing.
-- State kept in two systems: walk the whole table (create, change, disable, delete of each object, each with a partial failure and with a concurrent request), not only the paths the tests cover.
-- Tests that go through the real request path for the main case and for the refusals.
+- Start the service and call every endpoint the task changes: the main case, each refusal the task names, and what an existing client got before (the same fields, the same codes).
+- Call each new path without credentials, as another user, and with an object that is not the caller's: the server must refuse.
+- Send what a client can really send: empty, too long, quotes, path characters. A 500 or an unescaped echo is a finding.
+- A migration: run it on a copy, run it twice, and start the previous version of the code against it if the two must live together.
+- State kept in two systems: make the other side fail and look at what is left; repeat the request and see that nothing is done twice.
+- Say first in `Coverage` what needed a database or a network you did not have.
