@@ -17,9 +17,9 @@
 - Say in the report what you could not run: a real device, the other platform, push, payments.
 
 ## Reviewer
-- Lifecycle and state: what happens on rotation, backgrounding, process death and return.
-- Permissions asked at the moment of need, with a working path when refused.
-- Secrets and tokens in secure storage, not in plain preferences or logs.
-- Platform parity when the code is shared: a fix on one side may break the other.
-- Accessibility labels on new controls; text that survives large fonts and long translations.
-- If you cannot run the app, say so in the report instead of approving the look from the diff.
+- Run the app (emulator or device) and go through the changed screens: the main path, back, wrong input.
+- Rotate, send the app to the background and return, kill the process and reopen: is the state what a user expects?
+- Refuse the permission the feature asks for: there must be a working path.
+- Large fonts and a long translation on the changed screens; the screen reader on new controls.
+- Both platforms when the code is shared.
+- If you cannot run the app, say so first in `Coverage` instead of approving the look from the diff.

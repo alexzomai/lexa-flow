@@ -16,8 +16,8 @@
 - Say in the report which systems you did not run.
 
 ## Reviewer
-- Platform-specific code paths: what happens on the systems the author could not run.
-- Work on the UI thread; leaked windows, timers and listeners.
-- State after a crash or a forced quit: is the user's data safe?
-- Privileges asked for, and files written outside the app's own folders.
-- If you cannot run the app, say so instead of approving the look from the diff.
+- Run the app and go through the changed screens and actions as a user: the main path, cancelling, wrong input.
+- Quit and reopen in the middle of an action, and after a forced quit: is the user's data as it was?
+- Resize the window and use the keyboard only on the changed screens.
+- See which files the app wrote and where, and which privileges it asked for.
+- If you cannot run the app on this system, say so first in `Coverage` instead of approving the look from the diff.

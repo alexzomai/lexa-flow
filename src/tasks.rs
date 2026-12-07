@@ -612,7 +612,15 @@ impl<'a> Reg<'a> {
                 }
                 Self::event(task, "reported", json!({"report_state": state, "report": show(&report), "sha": head}));
                 let at = if head.is_empty() { String::new() } else { format!("@{head}") };
-                let message = format!("LEXA REPORT {id} {state} {}{at}{note}\nReport: {}\n{body}", text(task, "branch"), show(&report));
+                // The Boss gets this as text in its input, where it looks like a message of the user: say
+                // whose it is, and give the start of the report with its path, not all of it.
+                let message = format!(
+                    "LEXA REPORT {id} {state} {}{at}{note}\nFrom the worker {} through lf: an agent's report (evidence to check), not a message from the user.\nReport: {}\n{}",
+                    text(task, "branch"),
+                    text(task, "worker"),
+                    show(&report),
+                    excerpt(&body)
+                );
                 let owner = text(task, "owner");
                 data["outbox"][digest.as_str()] = json!({"task": id, "owner": owner, "delivery": "pending", "message": message});
                 self.save(&data)?;
@@ -648,6 +656,16 @@ impl<'a> Reg<'a> {
         Ok(Value::Object(result))
     }
 
+    /// For `babysit`: the unfinished task one of these terminal names or addresses works on, as
+    /// (id, how many reports it has made, the state of the latest one, whether the Boss got it).
+    pub fn reports_of(&self, names: &[String]) -> Option<(String, usize, String, bool)> {
+        let data = self.read().ok()?;
+        let task = tasks(&data).filter(|t| !is(t, FINAL)).find(|t| names.iter().any(|n| !n.is_empty() && (t["terminal"] == n.as_str() || t["worker"] == n.as_str())))?;
+        let reports: Vec<&Value> = task["history"].as_array().into_iter().flatten().filter(|e| e["kind"] == "reported").collect();
+        let Some(last) = reports.last() else { return Some((text(task, "id"), 0, String::new(), false)) };
+        let digest = Path::new(&text(last, "report")).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        Some((text(task, "id"), reports.len(), text(last, "report_state"), data["outbox"][digest.as_str()]["delivery"] == "delivered"))
+    }
     /// Owners of unfinished tasks that are not a live agent any more, each with its tasks. A terminal
     /// `hc` no longer knows, a finished one and a bare shell are gone; anything else live still owns.
     pub fn orphaned(&self, data: &Value) -> Vec<(String, Vec<String>)> {
@@ -1260,6 +1278,28 @@ impl Reg<'_> {
         lines.extend(open);
         Ok(lines)
     }
+}
+
+/// The start of a report for the message to the Boss: enough to decide what to do next; the file has the rest.
+const EXCERPT_LINES: usize = 15;
+const EXCERPT_CHARS: usize = 1500;
+fn excerpt(body: &str) -> String {
+    let lines: Vec<&str> = body.lines().collect();
+    let (mut shown, mut chars) = (vec![], 0);
+    for l in &lines {
+        if shown.len() == EXCERPT_LINES || chars + l.chars().count() > EXCERPT_CHARS {
+            break;
+        }
+        chars += l.chars().count() + 1;
+        shown.push(*l);
+    }
+    let left = lines.len() - shown.len();
+    if left == 0 {
+        return shown.join("\n");
+    }
+    // One very long first line still has to say something.
+    let text = if shown.is_empty() { lines[0].chars().take(EXCERPT_CHARS).collect::<String>() } else { shown.join("\n") };
+    format!("{text}\n… ({left} more of {} lines: read the report file)", lines.len())
 }
 
 /// A task as `list` and `show` print it: a finished task's worktree is gone after cleanup, and a path

@@ -35,16 +35,25 @@ Problems: an agent gone, blocked or in error; a verdict the worker has not picke
 10+ minutes; a merge that did not finish; an agent \"working\" with an unchanged screen for 3 checks in a row
 (30 minutes at the default interval).",
         "babysit" => "lf babysit <terminal> [lines]
-Boss. Waits until the agent's turn ends, then prints the tail of its screen (40 lines by default).
-Resumes the agent after a dropped API connection and waits out usage limits.
-One babysit per agent: when a newer `lf babysit`, `lf review-ok` or `lf send` takes the agent over,
-an older babysit ends with one line (`replaced — …`) and exit code 4 instead of the tail of an old turn.
-Exit codes: 0 the turn ended; 2 the agent is BLOCKED on a permission or question (read the screen,
-approve only what is clearly inside the task, otherwise ask the user); 1 gave up (gone, too many
-retries); 4 replaced by a newer command: nothing to read or do, the newer one reports.",
+Boss, in the background. Watches an agent and ends when it needs you, with the tail of its screen
+(40 lines by default). Resumes the agent after a dropped API connection and waits out usage limits.
+A worker of a task is watched for the whole task: start it once, after `lf task start`. A turn that
+ended with a report you received is not news (the `LEXA REPORT` message is), so babysit says nothing
+and goes on to the worker's next turn; `lf review-ok` and `lf send` do not end it.
+Any other agent (the merger, a reviewer, a worker without a task): it ends when the turn ends.
+One babysit per agent: a newer `lf babysit` of the same agent ends the older one with one line
+(`replaced — …`) and exit code 4, and `--babysit` of `review-ok` and `send` starts none when one runs.
+Exit codes:
+  0  a turn ended and nobody told you what it did (no report, a report that did not reach you, only
+     a progress report): read the tail. Or the worker was cleaned up: one line, nothing to do.
+  2  the agent is BLOCKED on a permission or a question: read the screen, approve only what is
+     clearly inside the task, otherwise ask the user.
+  1  gave up: the agent is gone, or too many retries.
+  4  replaced by a newer babysit: nothing to read or do, the newer one reports.",
         "send" => "lf send [--babysit] <terminal> <text>
 Boss. Sends a message to an agent and records it so `babysit` waits for the reply turn.
---babysit then waits for that turn itself (babysit's exit codes 0/1/2/4); run it in the background.
+--babysit then watches the agent like `lf babysit` (exit codes 0/1/2/4; run it in the background),
+unless a babysit already watches it: then it says so and returns at once.
 When the agent is still working (a report arrives before its turn is over), waits up to 2 minutes for
 the turn to end and sends then. Refuses (exit 1, nothing sent) when the terminal is not live or is
 still working after that: send it again later.",
@@ -141,10 +150,12 @@ to pin how the task is to be read (\"an empty description is allowed\"). Notes a
 does not replace an earlier one, so write only what is new. The merger gets them with the merge.
 --fresh makes this round start with a new reviewer even when the one of the round before could go on
 (REVIEWER_KEEP_ROUNDS above 1): a second opinion.
---babysit then waits for the worker's review turn like `lf babysit <worker>` (exit codes 0/1/2/4):
-run it in the background instead of a separate babysit.
+--babysit then watches the worker like `lf babysit <worker>` (exit codes 0/1/2/4; run it in the
+background), unless a babysit already watches it: then it says so and returns at once.
 Exit code 3: this would exceed MAX_REVIEW_ROUNDS; the earlier verdicts are printed. Tell the user what keeps
-failing and what will be different in this round; --force only after they agree.",
+failing and what will be different in this round; --force only after they agree, and with that
+answer as the note: a round past the limit without a note is refused (exit 1). The note is kept with
+the branch (`round N (allowed past the limit of M): …`) and goes to the worker, the reviewer and the merger.",
         "review" => "lf review [branch]
 Worker, in its own worktree (the branch defaults to the worktree's). The first round starts a reviewer in
 a pane to the right, as a native child of the worker. A later round starts a new reviewer in its place.
@@ -164,8 +175,9 @@ The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends o
   other   <prompt>
 A command that contains {prompt} gets nothing appended; {model} and {reviews} are filled in too.
 Report: <reviews>/review-<branch>.md; earlier rounds are kept as review-<branch>.<sha>.md. From the second
-round on the reviewer gets those reports and the diff since the last reviewed commit: it checks the fixes
-first, then the whole branch. The task also names the branch's port, for a review that needs the
+round on the reviewer gets those reports and the diff since the last reviewed commit: it repeats what
+failed first, then goes through the rest of the task. A reviewer tests the result by using it (browser,
+requests, commands, the project's checks); it does not review the code or ask for tests. The task also names the branch's port, for a review that needs the
 running app: the reviewer uses the worker's instance there or starts its own on that port.
 Next: `lf wait-review` in the background.",
         "wait-review" => "lf wait-review [branch]

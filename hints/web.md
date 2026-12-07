@@ -20,8 +20,8 @@
 
 ## Reviewer
 - When the change touches what a user sees, run the app and open the changed screens in a browser at a phone width and a desktop width: a diff does not show overflow or overlap. If you cannot, say so first in `Coverage`.
-- User text rendered as HTML, URLs built from input, tokens in localStorage or in the URL: look for XSS and leaks.
-- Access rules must hold on the server: try the request without the guard the UI adds.
-- Missing states (loading, empty, error) and a broken keyboard path are defects when the task touches that screen.
-- New dependencies: their size, and whether the project already has something for the job.
-- Secrets and server-only configuration must not reach the client bundle.
+- Go through the changed flow as a user: the main path, wrong input, back and reload, the keyboard only.
+- The states the task touches (loading, empty, error): make each one happen and look at it.
+- Type text with tags and quotes into the new fields: it must come back as text.
+- Access rules must hold on the server: send the request without the guard the UI adds.
+- Look at what the page loads and keeps (the network panel, localStorage, the URL): a token or server-only configuration there is a finding.

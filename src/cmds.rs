@@ -183,7 +183,30 @@ fn label(t: &str, space: &str, tab: &str, place: &str) {
 /// Remember an agent's turn before we send it something: `babysit` then waits for a newer turn
 /// instead of reporting the previous one.
 fn mark_sent(ctx: &Ctx, t: &str) {
-    let _ = std::fs::write(ctx.sent_file(t), turn(t).to_string());
+    let _ = std::fs::write(ctx.sent_file(&term_key(t)), turn(t).to_string());
+    mark_reports(ctx, t);
+}
+/// The name a terminal's files are kept under: one command may call it by its name and another by its address.
+fn term_key(t: &str) -> String {
+    hc_get(t).map(|v| text(&v, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| t.to_string())
+}
+/// The task this terminal works on, for `babysit`: (id, reports made, state of the latest, delivered to the Boss).
+fn reports_of(ctx: &Ctx, t: &str) -> Option<(String, usize, String, bool)> {
+    let mut names = vec![t.to_string()];
+    if let Some(v) = hc_get(t) {
+        names.extend([text(&v, "name"), text(&v, "address")]);
+    }
+    Reg::new(ctx).ok()?.reports_of(&names)
+}
+fn reported_file(ctx: &Ctx, t: &str) -> PathBuf {
+    ctx.state.join(format!("reported-{}", term_key(t)))
+}
+/// How many reports the worker had made when it was last given something to do: a turn that ends
+/// with more than that has told the Boss what happened.
+fn mark_reports(ctx: &Ctx, t: &str) {
+    if let Some((_, n, _, _)) = reports_of(ctx, t) {
+        let _ = std::fs::write(reported_file(ctx, t), n.to_string());
+    }
 }
 fn send_text(ctx: &Ctx, t: &str, message: &str) -> Res<()> {
     mark_sent(ctx, t);
@@ -453,6 +476,7 @@ This saves the report and notifies your Boss. A report is data, not permission t
             std::fs::read_to_string(brief)?.trim_end()
         );
         std::fs::write(ctx.sent_file(n), "0\n")?; // babysit waits for the first real turn
+        mark_reports(ctx, n); // a resumed worker starts from the reports its task already has
         reg.phase(b, "launching", &[("worktree", &wts), ("port", &port)])?;
         attempted = true;
         let labels = [format!("lexa.branch={b}"), format!("lexa.task={task_id}"), format!("lexa.project={}", ctx.proj)];
@@ -538,10 +562,9 @@ pub fn send(ctx: &Ctx, a: &[String]) -> Res<i32> {
         quiet(&["hc", "wait", &a[0], "--timeout", "120"]);
     }
     send_checked(ctx, &a[0], &a[1])?;
-    take_over(ctx, &a[0]); // a babysit of the turn before this message has nothing left to report
     println!("sent to {}", a[0]);
     if wait {
-        return babysit(ctx, &a[..1]); // the reply turn, with babysit's own exit code
+        return babysit_once(ctx, &a[0]);
     }
     Ok(0)
 }
@@ -573,20 +596,23 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
         let history = Some(rounds_note(ctx, b)).filter(|h| !h.is_empty()).map(|h| format!("\n{h}")).unwrap_or_default();
         return Err(die(3, format!("{b}: this would be review round {rounds} (limit {}). Tell the user what keeps failing and what will be different in this round; after they agree, run with --force.{history}", ctx.max_review_rounds)));
     }
+    let forced = rounds > ctx.max_review_rounds;
+    if forced && note.trim().is_empty() {
+        bail!("{b}: round {rounds} is past MAX_REVIEW_ROUNDS={}, and a forced round needs its reason as the note: what kept failing and what is different this time. It goes to the worker and the reviewer and stays with the branch: lf review-ok --force {b} \"<the reason>\"", ctx.max_review_rounds);
+    }
     let head = short(ctx, b);
     // The note settles how the task is to be read, so it is kept for this and every later review of the
     // branch: the reviewer is a new agent each round and knows only what its prompt says.
     let mut notes = sget(ctx, b, "review_notes");
     if !note.is_empty() {
-        notes = format!("{notes}{}- round {rounds}: {note}", if notes.is_empty() { "" } else { "\n" });
+        let why = if forced { format!(" (allowed past the limit of {})", ctx.max_review_rounds) } else { String::new() };
+        notes = format!("{notes}{}- round {rounds}{why}: {note}", if notes.is_empty() { "" } else { "\n" });
     }
     sset(ctx, b, &[("review_ok_sha", &head), ("phase", "review-ok"), ("review_notes", &notes), ("review_fresh", if fresh { "1" } else { "" })])?;
     let mut msg = format!("REVIEW ALLOWED for {b}@{head} (round {rounds}). Start it now as your rules say: {} review", ctx.exe);
     if !note.is_empty() {
         msg += &format!("\nBoss: {note}");
     }
-    // A babysit started for the turn in which the worker reported would now only repeat that report.
-    take_over(ctx, &w);
     // A worker is often still finishing the turn in which it reported; wait for that turn instead of refusing.
     if status(&w) == "working" {
         quiet(&["hc", "wait", &w, "--timeout", "120"]);
@@ -598,9 +624,12 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
         println!("your {kept} earlier note(s) for this branch stay in every reviewer's task; no need to repeat them");
     }
     if wait {
-        return babysit(ctx, &[w]); // the review turn, with babysit's own exit code
+        return babysit_once(ctx, &w);
     }
-    println!("next: start `lf babysit {w}` now; one started before this command has already returned (or use review-ok --babysit)");
+    match watching(ctx, &w) {
+        Some(pid) => println!("{w} is watched by the running `lf babysit` (pid {pid}): it ends only when the worker needs you"),
+        None => println!("next: nothing watches {w} now; start `lf babysit {w}` in the background (or use review-ok --babysit)"),
+    }
     Ok(0)
 }
 
@@ -687,7 +716,7 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let port = sget(ctx, b, "port");
     if !port.is_empty() {
         task += &format!(
-            "\n\nIf this review needs the running app (the project's notes and hints say when; a change to what a user sees usually does): the port of this branch is {port}. If the app already answers there, it is the worker's instance of this same checkout: use it. If nothing listens, start the app on that port yourself, the way the project's notes say, and stop what you started before you finish. Do not judge the branch by the main dev server: it runs {}. If you cannot start the app, cannot reach it, or have no browser tool, do not guess from the code: say so in the first line of `Coverage`.",
+            "\n\nIf this review needs the running app (the project's notes and hints say when; a change to what a user sees usually does): the port of this branch is {port}. If the app already answers there, it is the worker's instance of this same checkout: use it. If nothing listens, start the app on that port yourself, the way the project's notes say, and stop what you started before you finish. Do not judge the branch by the main dev server: it runs {}. If you cannot start the app, cannot reach it, or have no browser tool, do not guess from the code: use what you can reach (the HTTP responses, the rendered HTML) and say in the first line of `Coverage` what you could not open.",
             ctx.base
         );
     }
@@ -702,10 +731,10 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
         };
         task += &format!(
             "\n\nThis is review round {rounds} of this branch. Earlier reports, oldest first:\n{}\n{since} Work in this order:\n\
-1. Read the earlier reports. For each finding of the last one, check that it is fixed, and fixed in every place the same mistake can be, not only in the reported example.\n\
-2. Review the fixes themselves as new code. A fix is where the next defect comes from: a new lock, state, cache or normalisation changes paths its author did not look at.\n\
-3. Then review the whole branch by your rules as a fresh reader. Do not raise again what an earlier round settled or a Boss's note decided.\n\
-If a finding of this round is of the same kind as an earlier round's, or is caused by an earlier fix, write one line `Pattern: <what keeps recurring and why>` right above the verdict line. The Boss reads it to change the approach instead of allowing one more round.",
+1. Read the earlier reports. Repeat what failed in the last one, step for step, and try the same thing in the other places it applies to, not only the reported example.\n\
+2. Try again what the fixes touch: a fix is where the next failure comes from, so the cases next to a fixed one that worked before are worth one more run.\n\
+3. Then go through the rest of what the task asks, by your rules. Do not raise again what an earlier round settled or a Boss's note decided.\n\
+If a failure of this round is of the same kind as an earlier round's, or is caused by an earlier fix, write one line `Pattern: <what keeps recurring and why>` right above the verdict line. The Boss reads it to change the approach instead of allowing one more round.",
             list.join("\n")
         );
     }
@@ -714,7 +743,7 @@ If a finding of this round is of the same kind as an earlier round's, or is caus
         task += &format!("\n\nThe Boss's notes for the reviews of this branch. They settle how the task is to be read; judge the branch against them, and do not reopen what they decide:\n{notes}");
     }
     if kept {
-        let again = format!("Next round of your review, in this same terminal. You know this branch: use what you found and what you already examined, but judge the code as it is now, not as you remember it. Your rules are the same; the earlier report was moved, write a new one.\n\n{task}");
+        let again = format!("Next round of your review, in this same terminal. You know this branch: use what you found and what you already tried, but judge the result as it is now, not as you remember it. Your rules are the same; the earlier report was moved, write a new one.\n\n{task}");
         if send_text(ctx, &name, &again).is_ok() {
             reg.phase(b, "reviewing", &[])?;
             sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", &(served + 1).to_string()), ("review_fresh", "")])?;
@@ -1199,10 +1228,13 @@ pub fn cleanup_worker(ctx: &Ctx, a: &[String]) -> Res<i32> {
     }
     let reviewer = sget(ctx, b, "reviewer");
     for x in [n, reviewer.as_str()].into_iter().filter(|x| !x.is_empty()) {
+        // A babysit that still watches it ends with one line and exit code 0, not as a lost agent.
+        let (key, watcher) = (term_key(x), watcher_file(ctx, x));
+        let _ = if watching(ctx, x).is_some() { std::fs::write(&watcher, CLEANED) } else { std::fs::remove_file(&watcher) };
         quiet(&["hc", "kill", x]);
         quiet(&["hc", "rm", x]);
-        let _ = std::fs::remove_file(ctx.sent_file(x));
-        let _ = std::fs::remove_file(watcher_file(ctx, x));
+        let _ = std::fs::remove_file(ctx.sent_file(&key));
+        let _ = std::fs::remove_file(ctx.state.join(format!("reported-{key}")));
     }
     let _ = layout::rm_folder(ctx, &wts);
     if wt.is_dir() {
@@ -1415,48 +1447,78 @@ pub fn free_port(ctx: &Ctx, reg: &Reg) -> Res<String> {
 
 // ---- babysit ----
 
-/// Who watches an agent now: the token of the latest command that took it over.
+/// Who watches an agent now: the token (`<pid>-<time>`) of the babysit that took it over last.
 /// Kept under the terminal's name: one command may call the agent by its name and another by its address.
 fn watcher_file(ctx: &Ctx, t: &str) -> PathBuf {
-    let name = hc_get(t).map(|v| text(&v, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| t.to_string());
-    ctx.state.join(format!("babysit-{name}"))
+    ctx.state.join(format!("babysit-{}", term_key(t)))
 }
-/// Called by `babysit` when it starts, and by `review-ok` and `send` when they give the agent a new
-/// turn: a babysit started earlier then ends with one line instead of the tail of an old turn.
+/// What `cleanup-worker` leaves in the watcher file: the worker was removed on purpose.
+const CLEANED: &str = "cleaned-up";
+/// A newer `lf babysit` of the same agent takes it over: the older one ends with exit code 4.
 fn take_over(ctx: &Ctx, t: &str) -> String {
     let token = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
     let _ = std::fs::create_dir_all(&ctx.state);
     let _ = std::fs::write(watcher_file(ctx, t), &token);
     token
 }
-/// The file of the agent a babysit watches, found once: the terminal may be gone when it is read again.
-fn watched(ctx: &Ctx, t: &str) -> (PathBuf, String) {
-    let token = take_over(ctx, t);
-    (watcher_file(ctx, t), token)
+/// The pid of the babysit that watches this agent, if that process is still there.
+fn watching(ctx: &Ctx, t: &str) -> Option<String> {
+    let token = std::fs::read_to_string(watcher_file(ctx, t)).ok()?;
+    let pid = token.split('-').next().filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))?.to_string();
+    if pid == std::process::id().to_string() {
+        return None;
+    }
+    // The process must still be an `lf babysit`: a pid is reused after its process ends.
+    let what = std::process::Command::new("ps").args(["-p", &pid, "-o", "args="]).output().ok()?;
+    (what.status.success() && String::from_utf8_lossy(&what.stdout).split_whitespace().any(|w| w == "babysit" || w == "--babysit")).then_some(pid)
+}
+/// `review-ok --babysit` and `send --babysit`: one babysit per agent. When one already watches the
+/// agent, a second would only repeat it.
+fn babysit_once(ctx: &Ctx, t: &str) -> Res<i32> {
+    if let Some(pid) = watching(ctx, t) {
+        println!("{t} is already watched by a running `lf babysit` (pid {pid}): it ends only when the agent needs you. No second one was started.");
+        return Ok(0);
+    }
+    babysit(ctx, &[t.to_string()])
 }
 
-/// Watches an agent in hc until its turn ends, then prints the screen tail.
+/// Watches an agent in hc and ends when it needs the Boss, with the tail of its screen.
+/// - A worker of a registered task is watched for the whole task: a turn that ended with a report
+///   the Boss received is not news (the report is), so babysit goes on to the next turn. It ends when
+///   a turn ends without such a report, when the agent is blocked or gone, or when the worker is
+///   cleaned up.
+/// - Any other agent (the merger, a reviewer, a worker without a task): ends when its turn ends.
 /// - If a lexa-flow command just sent the agent something, waits for that newer turn
 ///   (no instant exit with the previous turn's screen).
 /// - Asks the agent to continue when the API connection dropped (status "error", or an API
 ///   error on the very last lines of the screen); waits out usage limits.
-/// - Exit codes: 0 the turn ended, 2 the agent is blocked (a permission or a question
-///   on screen: read it, decide or ask the user), 1 it gave up (gone, too many retries),
-///   4 a newer command took the agent over (nothing to read or do).
+/// - Exit codes: 0 a turn ended and nobody was told what it did (read the tail), or the worker was
+///   cleaned up; 2 the agent is blocked (a permission or a question on screen: read it, decide or
+///   ask the user); 1 it gave up (gone, too many retries); 4 a newer `lf babysit` took the agent
+///   over (nothing to read or do).
 pub fn babysit(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let t = arg(a, 0, "babysit <terminal> [lines]")?;
     let lines: usize = a.get(1).and_then(|x| x.parse().ok()).unwrap_or(40);
     let (mut retries, mut limits) = (0, 0);
-    // One watcher per agent: a babysit ends quietly once a newer command has taken the agent over.
-    let (watcher, mine) = watched(ctx, t);
+    // Reports this babysit has already passed over in silence: a later turn needs a newer one.
+    let mut passed = 0usize;
+    // The terminal's files are found once: the terminal may be gone when they are read again.
+    let (sent, reported, watcher) = (ctx.sent_file(&term_key(t)), reported_file(ctx, t), watcher_file(ctx, t));
+    // One watcher per agent: a babysit ends quietly once a newer one has taken the agent over.
+    let mine = take_over(ctx, t);
     let replaced = || -> Option<i32> {
-        if std::fs::read_to_string(&watcher).is_ok_and(|now| now != mine) {
-            println!("== {t}: replaced — a newer lf command (review-ok, send or babysit) took over this agent; nothing to read or do here");
-            return Some(4);
+        match std::fs::read_to_string(&watcher) {
+            Ok(now) if now.trim() == CLEANED => {
+                println!("== {t}: its worker was cleaned up; this babysit is over, nothing to read or do");
+                Some(0)
+            }
+            Ok(now) if now != mine => {
+                println!("== {t}: replaced — a newer `lf babysit` took over this agent; nothing to read or do here");
+                Some(4)
+            }
+            _ => None,
         }
-        None
     };
-    let since: i64 = std::fs::read_to_string(ctx.sent_file(t)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(-1);
     let out = |code: i32, header: &str, retries: i32| -> Res<i32> {
         println!("== {t}: {header} (turn {}, {retries} resumes)", turn(t));
         let screen = hc_read(t, lines);
@@ -1465,24 +1527,30 @@ pub fn babysit(ctx: &Ctx, a: &[String]) -> Res<i32> {
             println!("{}", clip(l));
         }
         if code != 2 {
-            let _ = std::fs::remove_file(ctx.sent_file(t));
+            let _ = std::fs::remove_file(&sent);
         }
         Ok(code)
     };
-    // The message has not reached the agent yet: wait up to 3 minutes for its turn to start.
-    if since >= 0 {
+    // A message lf sent that the agent has not started on yet: its turn is the one to wait for,
+    // up to 3 minutes. Some(code): the agent is gone or this babysit is over.
+    let wait_for_sent = || -> Res<Option<i32>> {
+        let Some(since) = std::fs::read_to_string(&sent).ok().and_then(|s| s.trim().parse::<i64>().ok()) else { return Ok(None) };
         for _ in 0..90 {
             if turn(t) > since || status(t) == "working" {
                 break;
             }
-            if !live(t) {
-                return out(1, "not live", retries);
-            }
             if let Some(code) = replaced() {
-                return Ok(code);
+                return Ok(Some(code));
+            }
+            if !live(t) {
+                return out(1, "not live", 0).map(Some);
             }
             sleep(2);
         }
+        Ok(None)
+    };
+    if let Some(code) = wait_for_sent()? {
+        return Ok(code);
     }
     let api = Regex::new(r"API Error|stream disconnected|ECONNREFUSED.*(api|anthropic|openai)").unwrap();
     loop {
@@ -1507,11 +1575,11 @@ pub fn babysit(ctx: &Ctx, a: &[String]) -> Res<i32> {
             // (A dev server left running would also show here: after 2 hours report anyway.)
             let (tn, mut waited) = (turn(t), 0);
             while turn(t) == tn && status(t) != "working" {
-                if !live(t) {
-                    return out(1, "not live", retries);
-                }
                 if let Some(code) = replaced() {
                     return Ok(code);
+                }
+                if !live(t) {
+                    return out(1, "not live", retries);
                 }
                 waited += 1;
                 if waited > 720 {
@@ -1534,7 +1602,47 @@ pub fn babysit(ctx: &Ctx, a: &[String]) -> Res<i32> {
             }
             sleep(30);
         } else {
-            return out(0, &st, retries);
+            // The turn is over. A message that lf sent in the meantime starts the next one: wait for it.
+            let pending = std::fs::read_to_string(&sent).ok().and_then(|s| s.trim().parse::<i64>().ok()).is_some_and(|since| turn(t) <= since);
+            if pending {
+                if let Some(code) = wait_for_sent()? {
+                    return Ok(code);
+                }
+                if status(t) == "working" || std::fs::read_to_string(&sent).ok().and_then(|s| s.trim().parse::<i64>().ok()).is_some_and(|since| turn(t) > since) {
+                    continue;
+                }
+                return out(0, &format!("{st}; a message lf sent it 3 minutes ago did not start a turn"), retries);
+            }
+            let _ = std::fs::remove_file(&sent);
+            // A worker of a task: did this turn tell the Boss what happened?
+            let Some((id, made, state, delivered)) = reports_of(ctx, t) else { return out(0, &st, retries) };
+            let before: usize = std::fs::read_to_string(&reported).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            if made <= before.max(passed) || state == "progress" {
+                return out(0, &format!("{st}; the turn ended without a report to you ({id}): read the screen below"), retries);
+            }
+            if !delivered {
+                return out(0, &format!("{st}; its report `{state}` did not reach you ({id}): lf task show {id}, then lf task deliver"), retries);
+            }
+            // The Boss has the report, and that is the news. Go on with the worker's next turn.
+            passed = made;
+            let (tn, mut idle) = (turn(t), 0);
+            loop {
+                if let Some(code) = replaced() {
+                    return Ok(code);
+                }
+                if !live(t) {
+                    return out(1, "not live", retries);
+                }
+                if turn(t) != tn || ["working", "blocked", "error"].contains(&status(t).as_str()) {
+                    break;
+                }
+                idle += 1;
+                if idle > 2160 {
+                    return out(0, &format!("idle for 6 hours since its report `{state}` ({id})"), retries);
+                }
+                sleep(10);
+            }
+            continue;
         }
         let _ = send_text(ctx, t, "Your answer was cut off by a dropped API connection. Continue from where you stopped, following the original task. The original task's constraints still apply. Give a brief report at the end.");
         sleep(20);

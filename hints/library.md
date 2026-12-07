@@ -17,8 +17,8 @@
 - Run the checks on the oldest supported version if the project tests more than one.
 
 ## Reviewer
-- Diff the public surface: anything removed, renamed, or changed in type, default or behaviour is a breaking change to flag.
-- Docs and examples match the code and compile.
-- Thread safety and reentrancy where callers may share an object.
-- Bad input from a caller gives a clear error, not undefined behaviour.
-- New dependencies and their licences.
+- Call the public functions the task changes from a small script outside the worktree: the main case, each error the task names, the limits it gives.
+- Run the examples of the docs and the README as written: one that does not run, or prints something else, is a finding.
+- Call what existed before the way a current user does: anything that now fails or answers differently is a breaking change to report.
+- Pass the bad input a caller can really pass: the error must be the one the task or the docs promise.
+- If the task touches packaging or dependencies, build and import the package the way a user installs it.

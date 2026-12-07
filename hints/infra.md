@@ -17,8 +17,8 @@
 - Write down the rollback: what to revert and in what order.
 
 ## Reviewer
-- Read the plan, not only the diff: replacements, deletions, downtime.
-- Secrets in the code, in variable defaults, in logs or in plan output.
-- Open networks, public buckets, broad roles, disabled checks.
-- Unpinned versions; third-party actions or images from unknown sources.
-- Does the order of changes work for an environment that is live?
+- Produce the plan (plan, diff, dry run) and read it, not only the change: replacements, deletions, downtime.
+- Apply it to the sandbox or local environment the notes name, if there is one, and see that the thing answers.
+- Look in the plan output and the logs for secrets, open networks, public buckets, broad roles.
+- Run it twice: the second run should change nothing.
+- Does the order of changes work for an environment that is live? Say in `Coverage` what could only be read, not run.

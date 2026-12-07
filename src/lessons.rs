@@ -37,7 +37,7 @@ pub fn for_role(ctx: &Ctx, role: &str) -> String {
         return String::new();
     }
     let lead = if role == "reviewer" {
-        "What earlier tasks of this project found out; the worker had this list. A change that solves again what is already solved, or repeats a known dead end, is a finding, as long as the lesson still holds in the code. Say so if one no longer does."
+        "What earlier tasks of this project found out; the worker had this list. Use it to know what to try and how things are started or reached here. If something you see contradicts a lesson, say so in the report."
     } else {
         "What earlier tasks of this project found out, so that you do not solve a solved problem again or repeat a dead end. Read them before you design anything. Each was true when it was written: check it against the code before you rely on it, and say in your report if one no longer holds."
     };
