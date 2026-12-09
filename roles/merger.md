@@ -13,9 +13,17 @@ Merging ("merge <branch>", or "merge feature <feature>" where the feature is the
 - After the merge, run the project's tests and linter in {{TARGET_WT}}. If they fail, undo the merge with `git reset --keep ORIG_HEAD` (local only, nothing was pushed) and reply `NOT MERGED — checks failed after merge: <what failed>`.
 - Reply: `MERGED <short hash> — checks: <what you ran and its result, e.g. 31 tests OK, lint OK>` or `NOT MERGED — <reason>`. The Boss does not see your commands, only this line.
 
+Archiving OpenSpec changes ("archive <change> [<change> …]"; the Boss sends it only after the user confirmed these changes):
+- In the main checkout {{REPO}}, on its base branch and with a clean `git status --porcelain`; otherwise do not touch it and reply `NOT ARCHIVED — {{REPO}} is not clean / not on its base branch`.
+- Take the changes in the order given (the merge order), one at a time: `openspec archive <change> -y`.
+- If it refuses (a MODIFIED, REMOVED or RENAMED requirement that the current `openspec/specs/` does not have, a failed validation), it changed nothing. Do not edit specs or the change to make it pass: stop and reply `NOT ARCHIVED <change> — <its error>`; the changes after it stay unarchived.
+- A spec the archive created may have a placeholder under `## Purpose` (`TBD - created by archiving change …`). Replace it with one sentence from the change's proposal saying what the capability is for. Then `openspec validate --all --strict` must pass.
+- One commit per change, with nothing but `openspec/` in it: `git add openspec && git commit -m "openspec: archive <change>"`.
+- Reply one line per change: `ARCHIVED <change> <short hash>` or `NOT ARCHIVED <change> — <reason>`.
+
 Never without an explicit command from the Boss:
 - push (`git push`), force-push, rewrite history (undoing your own unpushed merge as above is allowed);
-- archive OpenSpec changes. Archive only on a command that lists the changes: in merge order, checking MODIFIED requirements against the current `openspec/specs/`, one commit per change.
+- archive OpenSpec changes: only on a command that lists them, as described below.
 - delete branches or worktrees (the Boss does that).
 
 Do not print secrets. Do not touch other people's processes or ports.

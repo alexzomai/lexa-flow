@@ -527,6 +527,8 @@ class TaskTests(unittest.TestCase):
         db=self.db();db[t['terminal']]['status']['state']='idle';self.db(db)
         self.call('sber-client',cmd='review-ok');self.call('sber-client',cmd='review',env={'HC_TERMINAL_ID':t['terminal']})
         prompt=self.calls('run')[-1][-1];self.assertIn('one slice of the feature sber',prompt);self.assertIn(t['brief'],prompt);self.assertIn('git diff sber...<branch>',prompt)
+        # A slice has no change of its own: the reviewer validates the feature's, by name.
+        self.assertIn('`openspec validate sber --strict`',prompt)
     # Native Herdr ownership: workers are children of the Boss, reviewers of their worker.
     def test_missing_or_dead_boss_fails_before_creating_a_worktree(self):
         wt=self.home/'.herdr/worktrees/fixture/direct';env=dict(self.env);env.pop('HC_TERMINAL_ID')
@@ -567,6 +569,12 @@ class TaskTests(unittest.TestCase):
     def test_playbook_ships_with_the_program_and_the_skill_only_points_to_it(self):
         def run(*a):return subprocess.run([BIN,*map(str,a)],cwd=self.root,env=self.env,text=True,capture_output=True)
         boss=run('playbook');self.assertEqual(boss.returncode,0);self.assertIn('Slice every feature',boss.stdout);self.assertNotIn('$F/',boss.stdout)
+        # OpenSpec 2.1 and newer installs its skills for every project on the machine unless told to keep them in the repository.
+        self.assertIn('openspec init --tools claude,codex --profile core --no-animation --scope project',boss.stdout)
+        # Archiving is an order with fixed words and fixed answers: the playbook gives the order, the merger's role the steps.
+        self.assertIn('`lf send --babysit <merger> "archive <change> [<change> …]"`',boss.stdout);self.assertIn('Skip this step for a slice too',boss.stdout)
+        merger=run('roles','merger.md').stdout;self.assertIn('Archiving OpenSpec changes ("archive <change> [<change> …]"',merger)
+        for line in ('`openspec archive <change> -y`','`NOT ARCHIVED <change> — <its error>`','placeholder under `## Purpose`','`ARCHIVED <change> <short hash>` or `NOT ARCHIVED <change> — <reason>`'):self.assertIn(line,merger)
         self.assertIn('Durable tasks',run('playbook','tasks').stdout);self.assertIn('WORKER_CMD=',run('playbook','config').stdout);self.assertNotEqual(run('playbook','nope').returncode,0)
         skills=self.root/'agent-skills';r=run('install-skill',skills);self.assertEqual(r.returncode,0,r.stderr)
         stub=(skills/'SKILL.md').read_text();self.assertIn('name: lexa-flow',stub);self.assertIn('lf playbook',stub);self.assertNotIn('Slice every feature',stub)
@@ -798,6 +806,8 @@ class TaskTests(unittest.TestCase):
         reviewer=self.calls('run')[-1][-1];self.assertIn('Be complete: this check should be the last one',reviewer);self.assertIn('a `Coverage` section',reviewer)
         # The reviewer tests the result by using it. The code, a rewrite of it and its tests are not its matter.
         self.assertIn('You test the result; you do not review the code.',reviewer);self.assertIn('A blocking finding is something you saw go wrong',reviewer)
+        # `openspec validate --strict` without a name validates nothing and fails: the role names the change.
+        self.assertIn('`openspec validate <change> --strict` for the change of this branch',reviewer);self.assertNotIn('`openspec validate --strict`',reviewer)
         for banned in ['missing tests, test coverage, tests you would add','how you would rewrite it','Do not write how to fix it']:self.assertIn(banned,reviewer)
         for old in ['missing tests for important behaviour','what you suggest','"Suggestions"']:self.assertNotIn(old,reviewer)
         self.assertIn('the reviewer tests the result and does not read your code for you',worker);self.assertIn('The Boss gets the first 15 lines of the report as a message',worker)
