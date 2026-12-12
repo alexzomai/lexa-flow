@@ -35,6 +35,7 @@ Review and merge
   wait-review [branch]                    worker: wait for the verdict
   verdict <branch>                        APPROVED (0) / STALE (3) / CHANGES (4) / NONE (5)
   merge [--wait] <branch>                 hand an approved branch to the merger; --wait: until MERGED / NOT MERGED
+  archive-check <change>                  merger: check an OpenSpec change before archiving it
   cleanup-worker [--abandon] <branch> [name]
 
 Instructions
@@ -168,6 +169,7 @@ pub fn run() {
         "wait-review" => cmds::wait_review(&ctx, rest),
         "verdict" => cmds::verdict_cmd(&ctx, rest),
         "merge" => cmds::merge(&ctx, rest),
+        "archive-check" => cmds::archive_check(&ctx, rest),
         "cleanup-worker" => cmds::cleanup_worker(&ctx, rest),
         "layout" => layout::main(&ctx, rest),
         _ => Err(util::Fail { code: 2, msg: format!("unknown command: {cmd} (lf help lists them)") }),

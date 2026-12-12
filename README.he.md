@@ -59,7 +59,7 @@
 - **השגחה שמתקנת את עצמה.** `babysit` אחד משגיח על עובד לאורך כל המשימה: מחדש חיבורי API שנפלו, ממתין למגבלות שימוש ומסתיים רק כשהעובד צריך את הבוס (נתקע על שאלה, נעלם, או סיים תור בלי דוח). דוח שהבוס כבר קיבל לא מעיר אף אחד פעם שנייה.
 - **ניקוי בטוח.** `lf cleanup-worker` מריץ את כל הבדיקות לפני שהוא מוחק משהו, ומסרב לענפים שלא מוזגו ול-worktree עם שינויים שלא נשמרו.
 - **שורד הפעלות מחדש.** מצב הענפים (עובד, פורט, סוקר, ה-SHA שנסקר, סבב, שלב) נשמר ב-`state.json`; `lf status` בונה מחדש את התמונה אחרי קריסה או דחיסת הקשר.
-- **עובד עם OpenSpec.** change אחד לכל עובד, ולפיצ'ר פרוס — change אחד עם סעיף ב-`tasks.md` לכל פרוסה. הסוקרים מריצים `openspec validate --strict`, ו-changes שמוזגו אך לא נכנסו לארכיון הופכים לרשימת ה"לבדוק" שלכם.
+- **עובד עם OpenSpec.** change אחד לכל עובד עצמאי, ולפיצ'ר פרוס — change אחד עם סעיף ב-`tasks.md` לכל פרוסה. הסוקרים מריצים `openspec validate <change> --type change --strict`, ו-changes שמוזגו אך לא נכנסו לארכיון הופכים לרשימת ה"לבדוק" שלכם.
 - **המפתחות נשארים אצלכם.** push, ארכוב וכל פעולה הרסנית מתבצעים רק בפקודה מפורשת שלכם.
 
 ## איך זה עובד
@@ -193,6 +193,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `lf review` | עובד | מפעיל סוקר חדש לידו |
 | `lf verdict <branch>` | בוס | `APPROVED` / `STALE` / `NONE` עבור ה-HEAD הנוכחי |
 | `lf merge [--wait] <branch>` | בוס | מעביר ענף מאושר לממזג; עם `--wait` מסתיים ב-`MERGED` או `NOT MERGED` |
+| `lf archive-check <change>` | ממזג | לפני כל ארכוב שאישרתם, בודק שענף הבסיס נקי, שכל המשימות הושלמו ושהשינוי עובר אימות קפדני של OpenSpec |
 | `lf team-down [--keep-dev]` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח (או רק את הממזג) / את כלב השמירה כשהעבודה הסתיימה |
 | `lf restart-dev` | בוס | מפעיל מחדש את שרת הפיתוח במקומו |
 | `lf cleanup-worker <branch>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
@@ -241,6 +242,8 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 <summary><b>חייבים OpenSpec?</b></summary>
 
 לא. בלעדיו העובדים משתמשים בענפים רגילים, והסוקרים מנסים את התוצאה בפועל ומריצים את הבדיקות, ה-linter וה-build של הפרויקט בלי מפרט. הבוס מציע OpenSpec פעם אחת וזוכר אם סירבתם.
+
+בפרויקט חדש עם OpenSpec 2.3 הריצו `openspec init --tools claude,codex --profile core --no-animation --scope project`. לשדרוג skills מגרסה 1.x בדקו את הפלט של `openspec update --dry-run` לפני `openspec update`: פקודות ישנות עלולות להימחק. הכניסו את ה-skills והקישורים שלהם ל-Git לפני יצירת worktrees. אחרי הארכוב הריצו גם `openspec validate --all --strict` וגם `openspec validate --archived --strict`; רק הבדיקה השנייה בודקת משימות בארכיון.
 </details>
 
 <details>

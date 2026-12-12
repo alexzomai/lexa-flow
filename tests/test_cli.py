@@ -231,6 +231,18 @@ class TaskTests(unittest.TestCase):
         self.cli('recover','--apply');self.assertEqual(self.task(t['id'])['state'],'lost');self.cli('resume',t['id'])
         n=self.task(t['id']);self.assertEqual(n['worktree'],t['worktree']);self.assertEqual(self.git('rev-parse','HEAD',where=n['worktree']),head)
         self.assertEqual((Path(n['worktree'])/'a.txt').read_text(),'unfinished\n');self.assertEqual(len(self.calls('run')),2)
+    def test_resumed_worker_can_resubmit_identical_ready_report(self):
+        t=self.launch(self.add());self.change(t);first=self.report_as(t,'ready_for_review')
+        self.finish_terminal(t);self.cli('recover','--apply');self.cli('resume',t['id'])
+        n=self.task(t['id']);self.assertEqual(n['state'],'working')
+        sent=len(self.calls('send'))
+        r=self.report_as(n,'ready_for_review')
+        self.assertEqual(r['state'],'ready_for_review')
+        self.assertTrue(Path(first['report']).is_file())
+        self.report_as(n,'ready_for_review')
+        self.assertEqual(len(self.calls('send')),sent+1)
+        self.assertIn(n['worker'],self.calls('send')[-1][-1])
+        self.term(n['terminal'],status='idle');self.call('feature',cmd='review-ok')
     def test_a_resumed_worker_goes_on_with_the_review_rounds_of_its_branch(self):
         t=self.launch(self.add());head=self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
         self.call('feature',cmd='review-ok');self.call('feature',cmd='review');(self.local/'reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — fixture\n')
@@ -528,7 +540,87 @@ class TaskTests(unittest.TestCase):
         self.call('sber-client',cmd='review-ok');self.call('sber-client',cmd='review',env={'HC_TERMINAL_ID':t['terminal']})
         prompt=self.calls('run')[-1][-1];self.assertIn('one slice of the feature sber',prompt);self.assertIn(t['brief'],prompt);self.assertIn('git diff sber...<branch>',prompt)
         # A slice has no change of its own: the reviewer validates the feature's, by name.
-        self.assertIn('`openspec validate sber --strict`',prompt)
+        self.assertIn('`openspec validate sber --type change --strict`',prompt)
+    def test_openspec_ownership_and_slice_instructions(self):
+        (self.repo/'openspec').mkdir()
+        plain=self.add('fix-api','b.txt')
+        self.assertIn('openspec/changes/fix-api',self.task(plain)['owns'])
+        self.feature();t=self.launch(self.slice('sber-client'))
+        self.assertEqual(t['owns'],['a.txt'])
+        prompt=self.calls('run')[-1][-1]
+        self.assertIn('Do not create a change for your slice',prompt)
+        self.assertNotIn('openspec new change sber-client',prompt)
+    def test_archive_check_refusals_and_status(self):
+        def refused(message,*args):
+            r=self.call(*args,cmd='archive-check',ok=False)
+            self.assertEqual(r.returncode,1);self.assertIn(message,r.stderr)
+        refused('usage:')
+        refused('kebab-case','../elsewhere')
+        refused('no active local change','pay')
+        change=self.repo/'openspec/changes/pay';change.mkdir(parents=True)
+        (change/'tasks.md').write_text('- [x] Pay\n')
+        refused('clean main checkout','pay')
+        self.git('add','openspec');self.git('commit','-qm','plan')
+        self.git('switch','-qc','other');refused('clean main checkout','pay');self.git('switch','main')
+        tool=self.root/'bin/openspec'
+        # A non-existent interpreter simulates a missing CLI even on hosts with /usr/bin/openspec.
+        tool.write_text('#!/nonexistent/openspec-runtime\n');tool.chmod(0o755)
+        refused('cannot run `openspec`','pay')
+        tool.write_text('''#!/bin/sh
+case "$*" in
+    list) echo "cannot list" >&2; exit 2 ;;
+    "list --json") echo "$LIST" ;;
+    "validate pay --type change --strict") exit "$VALID" ;;
+    *) exit 99 ;;
+esac
+''');tool.chmod(0o755)
+        self.assertIn('warning: cannot list OpenSpec changes',self.call(cmd='status').stdout)
+        self.env.update(LIST='invalid',VALID='0');refused('invalid output','pay')
+        other={'name':'other','completedTasks':1,'totalTasks':1}
+        self.env['LIST']=json.dumps({'changes':[other]});refused('missing from','pay')
+        for done,total in [(0,0),(0,1),(None,2),(1,1)]:
+            self.env['LIST']=json.dumps({'changes':[other,{'name':'pay','completedTasks':done,'totalTasks':total}]})
+            if done!=1:refused('missing or incomplete tasks','pay')
+        self.env['VALID']='1';refused('validate pay --type change --strict','pay')
+        self.env['VALID']='0';self.assertIn('READY pay',self.call('pay',cmd='archive-check').stdout)
+        self.assertEqual(self.git('status','--porcelain'),'')
+    @unittest.skipUnless(shutil.which('openspec'),'optional OpenSpec CLI not installed')
+    def test_openspec_real_archive_cycle(self):
+        for program in ('openspec','node'):
+            if binary:=shutil.which(program):(self.root/'bin'/program).symlink_to(binary)
+        self.env.update(OPENSPEC_TELEMETRY='0',XDG_CONFIG_HOME=str(self.home/'.config'))
+        def spec(*args):
+            r=subprocess.run(['openspec',*args],cwd=self.repo,env=self.env,text=True,capture_output=True,timeout=30)
+            self.assertEqual(r.returncode,0,r.stderr+r.stdout)
+            return r.stdout
+        if tuple(map(int,spec('--version').strip().split('.')[:2]))<(2,3):self.skipTest('needs OpenSpec 2.3+')
+        spec('init','--tools','claude,codex','--profile','core','--no-animation','--scope','project')
+        for tool in ('.agents','.claude'):
+            skill=Path(tool)/'skills/openspec-propose/SKILL.md'
+            self.assertTrue((self.repo/skill).is_file());self.assertFalse((self.home/skill).exists())
+        spec('new','change','pay')
+        change=self.repo/'openspec/changes/pay'
+        (change/'proposal.md').write_text('## Why\n\nCustomers need to pay for their orders using their preferred payment provider.\n\n## What Changes\n\n- Add payments.\n')
+        tasks=change/'tasks.md';tasks.write_text('## 1. Payment\n- [ ] 1.1 Pay\n')
+        delta=change/'specs/pay/spec.md';delta.parent.mkdir(parents=True)
+        delta.write_text('## Purpose\n\nLet customers pay for their orders using a payment provider.\n\n## ADDED Requirements\n\n### Requirement: Payment\nThe system SHALL accept payments.\n\n#### Scenario: Pay\n- **WHEN** a customer pays\n- **THEN** the payment succeeds\n')
+        self.git('add','.');self.git('commit','-qm','plan')
+        self.assertIn('incomplete tasks',self.call('pay',cmd='archive-check',ok=False).stderr)
+        tasks.write_text(tasks.read_text().replace('[ ]','[x]'))
+        self.git('commit','-qam','done')
+        self.assertIn('READY pay',self.call('pay',cmd='archive-check').stdout)
+        spec('archive','pay','-y')
+        self.assertFalse(change.exists());self.assertTrue((self.repo/'openspec/specs/pay/spec.md').is_file())
+        spec('validate','--all','--strict');spec('validate','--archived','--strict')
+        # A second change has the same id as the existing spec. Only typed validation works.
+        spec('new','change','pay')
+        archived=next(change.parent.glob('archive/*-pay'))
+        for file in ('proposal.md','tasks.md'):shutil.copy(archived/file,change/file)
+        self.git('add','.');self.git('commit','-qm','missing deltas')
+        self.assertIn('validate pay',self.call('pay',cmd='archive-check',ok=False).stderr)
+        with (change/'.openspec.yaml').open('a') as f:f.write('\nskip_specs: true\n')
+        self.git('commit','-qam','shared requirements')
+        self.assertIn('READY pay',self.call('pay',cmd='archive-check').stdout)
     # Native Herdr ownership: workers are children of the Boss, reviewers of their worker.
     def test_missing_or_dead_boss_fails_before_creating_a_worktree(self):
         wt=self.home/'.herdr/worktrees/fixture/direct';env=dict(self.env);env.pop('HC_TERMINAL_ID')
@@ -571,9 +663,14 @@ class TaskTests(unittest.TestCase):
         boss=run('playbook');self.assertEqual(boss.returncode,0);self.assertIn('Slice every feature',boss.stdout);self.assertNotIn('$F/',boss.stdout)
         # OpenSpec 2.1 and newer installs its skills for every project on the machine unless told to keep them in the repository.
         self.assertIn('openspec init --tools claude,codex --profile core --no-animation --scope project',boss.stdout)
+        self.assertIn('openspec update --dry-run',boss.stdout)
+        self.assertIn('Never stage a whole skills directory',boss.stdout)
+        self.assertIn('openspec validate <branch> --type change --strict',boss.stdout)
         # Archiving is an order with fixed words and fixed answers: the playbook gives the order, the merger's role the steps.
         self.assertIn('`lf send --babysit <merger> "archive <change> [<change> …]"`',boss.stdout);self.assertIn('Skip this step for a slice too',boss.stdout)
         merger=run('roles','merger.md').stdout;self.assertIn('Archiving OpenSpec changes ("archive <change> [<change> …]"',merger)
+        self.assertLess(merger.index('archive-check <change>'),merger.index('openspec archive <change> -y'))
+        self.assertIn('openspec validate --archived --strict',merger)
         for line in ('`openspec archive <change> -y`','`NOT ARCHIVED <change> — <its error>`','placeholder under `## Purpose`','`ARCHIVED <change> <short hash>` or `NOT ARCHIVED <change> — <reason>`'):self.assertIn(line,merger)
         self.assertIn('Durable tasks',run('playbook','tasks').stdout);self.assertIn('WORKER_CMD=',run('playbook','config').stdout);self.assertNotEqual(run('playbook','nope').returncode,0)
         skills=self.root/'agent-skills';r=run('install-skill',skills);self.assertEqual(r.returncode,0,r.stderr)
@@ -807,7 +904,7 @@ class TaskTests(unittest.TestCase):
         # The reviewer tests the result by using it. The code, a rewrite of it and its tests are not its matter.
         self.assertIn('You test the result; you do not review the code.',reviewer);self.assertIn('A blocking finding is something you saw go wrong',reviewer)
         # `openspec validate --strict` without a name validates nothing and fails: the role names the change.
-        self.assertIn('`openspec validate <change> --strict` for the change of this branch',reviewer);self.assertNotIn('`openspec validate --strict`',reviewer)
+        self.assertIn('`openspec validate <change> --type change --strict`',reviewer);self.assertNotIn('`openspec validate --strict`',reviewer)
         for banned in ['missing tests, test coverage, tests you would add','how you would rewrite it','Do not write how to fix it']:self.assertIn(banned,reviewer)
         for old in ['missing tests for important behaviour','what you suggest','"Suggestions"']:self.assertNotIn(old,reviewer)
         self.assertIn('the reviewer tests the result and does not read your code for you',worker);self.assertIn('The Boss gets the first 15 lines of the report as a message',worker)
@@ -984,7 +1081,8 @@ class TaskTests(unittest.TestCase):
         full=str(Path(BIN).with_name('lexa-flow'));short=subprocess.run([BIN,'help'],capture_output=True,text=True)
         long=subprocess.run([full,'help'],capture_output=True,text=True);self.assertEqual(long.returncode,0);self.assertEqual(long.stdout,short.stdout);self.assertIn('lf <command> --help',long.stdout)
         r=subprocess.run([full,'status'],cwd=self.repo,env=self.env,capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stderr);self.assertIn('Project: fixture',r.stdout)
-        self.assertEqual(subprocess.run([full,'nope'],capture_output=True,text=True).returncode,2)
+        r=subprocess.run([full,'nope'],cwd=self.repo,env=self.env,capture_output=True,text=True)
+        self.assertEqual(r.returncode,2,r.stderr);self.assertIn('unknown command: nope',r.stderr)
     def test_boss_keeps_lessons_and_removes_them(self):
         file=self.repo/'.lexa-flow/lessons.md'
         out=self.call(cmd='lessons').stdout;self.assertIn('No lessons for fixture yet',out);self.assertIn('lf lessons add',out);self.assertFalse(file.exists())
@@ -1349,7 +1447,7 @@ class TaskTests(unittest.TestCase):
         self.assertIn('no such space',self.run_cmd('layout','rm-folder','/no/such/folder').stdout)
         self.assertNotEqual(self.run_cmd('layout','nonsense').returncode,0)
     def test_every_command_explains_itself(self):
-        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','lessons','trust','restart-dev','layout','playbook','install-skill','roles']:
+        for cmd in ['task','feature','merge','archive-check','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','lessons','trust','restart-dev','layout','playbook','install-skill','roles']:
             r=subprocess.run([BIN,cmd,'--help'],cwd=self.root,env=self.env,text=True,capture_output=True)
             self.assertEqual(r.returncode,0,cmd);self.assertIn('lf '+cmd,r.stdout)
         r=subprocess.run([BIN,'nonsense'],cwd=self.repo,env=self.env,text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr)

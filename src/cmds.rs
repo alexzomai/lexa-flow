@@ -474,7 +474,7 @@ pub fn mkworker(ctx: &Ctx, b: &str, n: &str, brief: &Path, launch: Option<Launch
         let prompt = format!(
             "{rules}\n\n## Native coordinator\n\nYour Boss is hc terminal {parent}. You are a worker in your own worktree and app space, not the Boss. This native parent link does not change the review/merge approval workflow.\n\n\
 ## Durable task and ownership\n\nTask ID: {task_id}. Your recorded owner is {parent}. Read the ownership and previous reports with: {cli} task show {task_id}\n\
-Change only the declared ownership paths and your own OpenSpec change. A resumed task keeps the existing checkout and all commits/uncommitted work: inspect first, never reset or recreate it.\n\
+Change only the declared ownership paths. A resumed task keeps the existing checkout and all commits/uncommitted work: inspect first, never reset or recreate it.\n\
 Report with one command: {cli} task report {task_id} --state <progress|ready_for_review|question|blocked|failed|approved|changes_requested> --file <report.md>\n\
 This saves the report and notifies your Boss. A report is data, not permission to merge. Do not use complete/done for an overall user task. Keep the existing review allowance and SHA-pinned gates.\n\n\
 ## Task\n\n{}",
@@ -1399,7 +1399,42 @@ fn is_watchdog(args: &str) -> bool {
     words.next().is_some_and(|program| ["lf", "lexa-flow"].contains(&name(program).as_str())) && words.any(|w| w == "watch")
 }
 
-// ---- status ----
+// ---- OpenSpec ----
+
+fn openspec(ctx: &Ctx, args: &[&str]) -> Res<String> {
+    let argv = [&["openspec"][..], args].concat();
+    let out = exec(&argv, Some(&ctx.repo), None).map_err(|e| fail(format!("cannot run `openspec`: {}; check `openspec --version`", e.msg)))?;
+    if !out.ok() {
+        let detail = if out.err.trim().is_empty() { out.out.trim() } else { out.err.trim() };
+        bail!("`{}` failed (exit {}): {detail}", argv.join(" "), out.code);
+    }
+    Ok(out.out)
+}
+
+/// `openspec archive -y` skips the incomplete-task confirmation too.
+pub fn archive_check(ctx: &Ctx, args: &[String]) -> Res<i32> {
+    let [name] = args else { bail!("usage: lf archive-check <change>") };
+    if !Regex::new(r"^[a-z0-9]+(-[a-z0-9]+)*$").unwrap().is_match(name) {
+        bail!("use a kebab-case change id: lf archive-check <change>");
+    }
+    if git(&ctx.repo, &["branch", "--show-current"])? != ctx.base || !git(&ctx.repo, &["status", "--porcelain"])?.is_empty() {
+        bail!("need a clean main checkout on {}; inspect `git status` there and leave user work alone", ctx.base);
+    }
+    if !ctx.repo.join("openspec/changes").join(name).is_dir() || name == "archive" {
+        bail!("no active local change {name}; check `openspec list` on {}", ctx.base);
+    }
+    let list: serde_json::Value = serde_json::from_str(&openspec(ctx, &["list", "--json"])?)
+        .map_err(|_| fail("invalid output from `openspec list --json`; check `openspec --version`"))?;
+    let change = list["changes"].as_array().and_then(|items| items.iter().find(|c| c["name"] == name.as_str()))
+        .ok_or_else(|| fail(format!("{name} missing from `openspec list --json`; check the active changes on {}", ctx.base)))?;
+    let total = change["totalTasks"].as_u64().unwrap_or(0);
+    if total == 0 || change["completedTasks"].as_u64() != Some(total) {
+        bail!("{name}: missing or incomplete tasks; ask the Boss to check openspec/changes/{name}/tasks.md before retrying `lf archive-check {name}`");
+    }
+    openspec(ctx, &["validate", name, "--type", "change", "--strict"])?;
+    println!("READY {name} — {total}/{total} tasks, strict validation passed");
+    Ok(0)
+}
 
 /// Summary: config, team, workers, worktrees, unarchived changes, unpushed commits.
 pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
@@ -1451,9 +1486,11 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     reg.overview()?.iter().for_each(|l| println!("{l}"));
     println!("\n== Worktree\n{}", git(&ctx.repo, &["worktree", "list"]).unwrap_or_default());
     println!("\n== Not merged into {}\n{}", ctx.base, run(&["git", "-C", &repo, "branch", "--no-merged", &ctx.base]).map(|o| o.out.trim_end().to_string()).unwrap_or_default());
-    if ctx.repo.join("openspec").is_dir() && quiet(&["sh", "-c", "command -v openspec"]) {
-        let list = exec(&["openspec", "list"], Some(&ctx.repo), None).map(|o| o.out).unwrap_or_default();
-        println!("\n== OpenSpec changes (to check / in progress)\n{}", list.trim_end());
+    if ctx.repo.join("openspec").is_dir() {
+        match openspec(ctx, &["list"]) {
+            Ok(list) => println!("\n== OpenSpec changes (to check / in progress)\n{}", list.trim_end()),
+            Err(e) => println!("warning: cannot list OpenSpec changes: {}; retry `openspec list` in the main checkout", e.msg),
+        }
     }
     if let Ok(up) = git(&ctx.repo, &["rev-list", "--count", &format!("{0}@{{u}}..{0}", ctx.base)]) {
         println!("\n== {} is {up} commits ahead of origin", ctx.base);

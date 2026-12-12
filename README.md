@@ -58,7 +58,7 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 - **Self-healing babysitting.** One `babysit` watches a worker for its whole task: it resumes dropped API connections, waits out usage limits, and ends only when the worker needs the boss (blocked on a prompt, gone, or a turn that ended without a report). A report the boss already received wakes nobody a second time.
 - **Safe cleanup.** `lf cleanup-worker` runs every check before deleting anything and refuses unmerged branches or dirty worktrees.
 - **Survives restarts.** Branch state (worker, port, reviewer, reviewed SHA, round, phase) lives in `state.json`; `lf status` rebuilds the picture after a crash or context compaction.
-- **OpenSpec-native.** One change per worker, and for a sliced feature one change with a `tasks.md` section per slice. Reviewers run `openspec validate --strict`, and merged but unarchived changes become your "to check" list.
+- **OpenSpec-native.** One change per standalone worker, and for a sliced feature one change with a `tasks.md` section per slice. Reviewers run `openspec validate <change> --type change --strict`. Merged but unarchived changes become your "to check" list.
 - **You keep the keys.** Push, archive and anything destructive happen only on your explicit command.
 
 ## How it works
@@ -188,6 +188,7 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 | `lf review` | worker | starts a fresh Codex reviewer beside itself |
 | `lf verdict <branch>` | boss | `APPROVED` / `STALE` / `NONE` for the current HEAD |
 | `lf merge [--wait] <branch>` | boss | hands an approved branch to the merger; `--wait` ends with `MERGED` or `NOT MERGED` |
+| `lf archive-check <change>` | merger | checks a clean base, completed tasks and strict OpenSpec validation before each user-confirmed archive |
 | `lf team-down [--keep-dev]` / `watch --stop` | boss | stops the merger and dev server (or only the merger) / the watchdog when the work is done |
 | `lf restart-dev` | boss | restarts the dev server in place |
 | `lf cleanup-worker <branch>` | boss | removes worker, reviewer, space, worktree and branch |
@@ -236,6 +237,8 @@ Yes, that is the default: `lf install-skill` in the project folder installs the 
 <summary><b>Do I need OpenSpec?</b></summary>
 
 No. Without it, workers use plain branches and reviewers try the result and run the project's tests, linter and build without a spec. The boss offers OpenSpec once and remembers if you decline.
+
+With OpenSpec 2.3, use `openspec init --tools claude,codex --profile core --no-animation --scope project` for a new project. For existing 1.x skills, review `openspec update --dry-run` before `openspec update`: legacy commands may be removed. Commit the project skills and their links before creating worktrees. After archiving, check both `openspec validate --all --strict` and `openspec validate --archived --strict`; only the latter checks archived tasks.
 </details>
 
 <details>

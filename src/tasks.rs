@@ -579,7 +579,14 @@ impl<'a> Reg<'a> {
                 head = self.check_approval(&snapshot)?;
             }
             let size = if head.is_empty() { Value::Null } else { self.size(&snapshot)? };
-            let digest: String = Sha256::digest(format!("{id}\0{state}\0{head}\0{body}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            // A resume resets the state to working. Even identical evidence must be
+            // able to make the new attempt ready, without reusing the old delivery.
+            // Keep the original digest for existing tasks until their next resume.
+            let mut key = format!("{id}\0{state}\0{head}\0{body}");
+            if let Some(attempt) = snapshot["report_attempt"].as_u64() {
+                key = format!("resume:{attempt}\0{key}");
+            }
+            let digest: String = Sha256::digest(key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             // The same report again only retries its delivery while it is the task's latest one. After
             // another report (blocked, then ready again with the same words) it is a new report.
             let latest = text(&snapshot, "report").ends_with(&format!("{digest}.md"));
@@ -886,6 +893,7 @@ impl<'a> Reg<'a> {
             }
             task.as_object_mut().unwrap().remove("approved_sha");
             let claim = self.claim(&mut data, &id, true)?;
+            data["tasks"][id.as_str()]["report_attempt"] = data["tasks"][id.as_str()]["attempts"].clone();
             self.save(&data)?;
             (data["tasks"][id.as_str()].clone(), claim)
         };
