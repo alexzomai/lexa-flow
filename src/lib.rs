@@ -1,5 +1,6 @@
 //! lexa-flow: the feature boss's tools for a git project run through the Herdr app.
 //! The whole program lives here; `src/bin/lf.rs` and `src/bin/lexa-flow.rs` are its two command names.
+mod agents;
 mod cmds;
 mod config;
 mod help;
@@ -15,6 +16,7 @@ mod util;
 const HELP: &str = "lf — lexa-flow, feature boss tools (run inside the project's git repository)
 
 Team
+  boss <request>                          start the configured coordinator in a new hc terminal
   status                                  config, terminals, branches, tasks, features, worktrees
   team-up                                 start the merger and the dev server (safe to rerun)
   team-down [--keep-dev]                  stop the merger and the dev server (or only the merger)
@@ -43,7 +45,7 @@ Instructions
   lessons [list] | add [--task <ID>] <text> | rm <number>   what earlier tasks taught; workers and reviewers get them
   trust [--show]                          approve the project's config (bash that lf executes) after reading it
   playbook [boss|tasks|config]            the Boss's playbook, the task contract, the config template
-  install-skill [project|claude|agents|DIR]  offer the boss role in this project (default) or wider
+  install-skill [--link-claude] [project|agents|DIR]  offer the boss role in this project (default) or wider
   roles [name]                            list the built-in role templates, or print one
 
 Other
@@ -83,7 +85,7 @@ fn trace(args: &[String], code: i32, error: &str) {
         "at": util::date("+%FT%T"),
         "terminal": util::env("HC_TERMINAL_ID").unwrap_or_default(),
         "cwd": std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
-        "args": args.iter().map(|a| short(a)).collect::<Vec<_>>(),
+        "args": args.iter().take(if args[0] == "boss" { 1 } else { args.len() }).map(|a| short(a)).collect::<Vec<_>>(),
         "code": code,
         "error": short(error),
     });
@@ -153,6 +155,7 @@ pub fn run() {
     }
     let result = config::load().and_then(|ctx| match cmd {
         "status" => cmds::status_cmd(&ctx, rest),
+        "boss" => cmds::boss(&ctx, rest),
         "hints" => hints::main(&ctx, rest),
         "lessons" => lessons::main(&ctx, rest),
         "team-up" => cmds::team_up(&ctx, rest),

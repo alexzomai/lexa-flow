@@ -69,7 +69,7 @@ fn copy(from: &Path, to: &Path) -> Res<()> {
 /// A wrong flag shows only when the program starts; a COPY file that is missing is skipped by design.
 fn config_warnings(ctx: &Ctx) -> Vec<String> {
     let mut found = vec![];
-    for (key, cmd) in [("WORKER_CMD", &ctx.worker_cmd), ("REVIEWER_CMD", &ctx.reviewer_cmd), ("MERGER_CMD", &ctx.merger_cmd), ("DEV_CMD", &ctx.dev_cmd)] {
+    for (key, cmd) in [("BOSS_CMD", &ctx.boss_agent.cmd), ("WORKER_CMD", &ctx.worker.cmd), ("REVIEWER_CMD", &ctx.reviewer.cmd), ("MERGER_CMD", &ctx.merger_agent.cmd), ("DEV_CMD", &ctx.dev_cmd)] {
         let Some(program) = cmd.first().filter(|p| !p.is_empty()) else { continue };
         let there = if program.contains('/') { ctx.repo.join(program).is_file() } else { crate::tasks::on_path(program) };
         if !there {
@@ -132,8 +132,8 @@ fn port_busy(port: u16) -> bool {
 /// starts on "No, exit", so move to it first), Codex "Trust and continue". Claude asks the same way about a
 /// directory added with --add-dir ("Yes, add it"): a Claude reviewer gets the report folder like that, so it
 /// may ask twice. Gives up after ~40 s or once the agent works.
-fn accept_trust(t: &str) {
-    if env("LEXA_FLOW_NO_TRUST").is_some() {
+fn accept_trust(t: &str, harness: &str) {
+    if env("LEXA_FLOW_NO_TRUST").is_some() || !matches!(harness, "codex" | "claude") {
         return;
     }
     let yes = Regex::new(r"Yes, (I trust this folder|add it)").unwrap();
@@ -145,7 +145,7 @@ fn accept_trust(t: &str) {
             return;
         }
         let screen = hc_read(t, 30);
-        if yes.is_match(&screen) {
+        if harness == "claude" && yes.is_match(&screen) {
             if selected.is_match(&screen) {
                 quiet(&["hc", "keys", t, "enter"]);
                 accepted += 1;
@@ -155,7 +155,7 @@ fn accept_trust(t: &str) {
                 continue; // the folder first, then perhaps an added directory
             }
             quiet(&["hc", "keys", t, "down"]);
-        } else if screen.contains("Trust this folder") {
+        } else if harness == "codex" && screen.contains("Trust this folder") {
             quiet(&["hc", "keys", t, "enter"]);
             return;
         }
@@ -224,30 +224,6 @@ fn reset(t: &str, command: &str) {
     }
     quiet(&["hc", "send", t, command]);
     sleep(3);
-}
-/// Codex model for reviewers: REVIEWER_MODEL, where "latest-sol" means the newest gpt-<version>-sol
-/// in Codex's model cache (falls back to gpt-6.1-sol if the cache has none).
-fn reviewer_model(ctx: &Ctx) -> String {
-    if ctx.reviewer_model == "none" {
-        return String::new();
-    }
-    if ctx.reviewer_model != "latest-sol" {
-        return ctx.reviewer_model.clone();
-    }
-    if ctx.reviewer_harness != "codex" {
-        return String::new(); // "latest-sol" is a Codex notion; another program names its model in REVIEWER_CMD
-    }
-    let re = Regex::new(r"^gpt-([0-9]+(?:\.[0-9]+)*)-sol$").unwrap();
-    let cache: serde_json::Value = std::fs::read_to_string(home().join(".codex/models_cache.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    let mut found: Vec<(Vec<u64>, String)> = cache["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| m["slug"].as_str().or(m["id"].as_str()))
-        .filter_map(|id| re.captures(id).map(|c| (c[1].split('.').filter_map(|n| n.parse().ok()).collect(), id.to_string())))
-        .collect();
-    found.sort();
-    found.pop().map(|(_, id)| id).unwrap_or_else(|| "gpt-6.1-sol".into())
 }
 /// Last verdict in a branch's review report: ("APPROVED" | "CHANGES", sha).
 /// Verdict line: "<branch>@<sha>: APPROVED — …" or "<branch>@<sha>: CHANGES REQUESTED — …"
@@ -452,6 +428,7 @@ pub fn mkworker(ctx: &Ctx, b: &str, n: &str, brief: &Path, launch: Option<Launch
         port = free_port(ctx, &reg)?;
     }
 
+    let worker = ctx.select(&ctx.worker, b, 0)?;
     let task_id = reg.reserve(b, n, brief, &parent, launch.as_ref())?;
     let wts = show(&wt);
     let (mut created, mut attempted, mut started) = (false, false, false);
@@ -485,14 +462,12 @@ This saves the report and notifies your Boss. A report is data, not permission t
         reg.phase(b, "launching", &[("worktree", &wts), ("port", &port)])?;
         attempted = true;
         let labels = [format!("lexa.branch={b}"), format!("lexa.task={task_id}"), format!("lexa.project={}", ctx.proj)];
-        let envs = [format!("FB_PROJ={}", ctx.proj), format!("FB_REPO={}", ctx.repo.display()), format!("FB_TASK_HOME={}", ctx.task_home.display())];
         let mut argv = vec!["hc", "run", "--bg", "--parent", &parent, "--outlive-parent", "--keep", "--label", "lexa.role=worker"];
         for l in &labels {
             argv.extend(["--label", l.as_str()]);
         }
-        argv.extend(["--name", n, "--cwd", &wts, "env"]);
-        argv.extend(envs.iter().map(|s| s.as_str()));
-        let command = crate::config::agent_argv(&ctx.worker_cmd, &[("prompt", &prompt)], &[&prompt]);
+        argv.extend(["--name", n, "--cwd", &wts]);
+        let command = agent_command(ctx, &worker, &prompt);
         argv.extend(refs(&command));
         let ran = run(&argv);
         let t = ran.as_ref().ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
@@ -506,7 +481,7 @@ This saves the report and notifies your Boss. A report is data, not permission t
         let rounds = Some(sget(ctx, b, "rounds")).filter(|r| !r.is_empty()).unwrap_or_else(|| "0".into());
         sset(ctx, b, &[("worker", n), ("term", &t), ("parent", &parent), ("wt", &wts), ("port", &port), ("phase", "working"), ("rounds", &rounds),
             ("task", &show(brief)), ("task_id", &task_id), ("base", &base)])?;
-        accept_trust(&t); // persisted identity comes first
+        accept_trust(&t, &worker.harness); // persisted identity comes first
         if !space.is_empty()
             && let Ok((sid, tid)) = layout::add_space(ctx, &wts, "worker", &t)
                 && !sid.is_empty() {
@@ -642,7 +617,7 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
 }
 
 /// Run by the worker in its own worktree (the branch defaults to the worktree's).
-/// Starts a NEW reviewer (REVIEWER_CMD; for Codex with the newest sol model) in the worktree, in a pane right of
+/// Starts a NEW reviewer in the worktree, in a pane right of
 /// the worker; a previous reviewer of this branch is closed and the new one takes its pane.
 /// Only for a HEAD the Boss allowed with `review-ok`, and only once per allowance.
 /// Report: <reviews>/review-<branch>.md (the previous one is kept as review-<branch>.<sha>.md).
@@ -687,6 +662,8 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let base = base_of(ctx, b);
     let rounds = next_round(ctx, b);
     // A branch name may be longer than a terminal name, or hold what one cannot (capitals, a slash).
+    let reviewer = ctx.select(&ctx.reviewer, b, rounds)?;
+    let identity = reviewer.fingerprint();
     let name = term_name(&format!("{}review-{b}", ctx.prefix));
     let mut old = sget(ctx, b, "reviewer_term");
     // The reviewer of the round before goes on when it can: it knows what it found and what it
@@ -699,6 +676,7 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
         None => "",
         Some(_) if sget(ctx, b, "review_fresh") == "1" => "the Boss asked for a fresh reviewer",
         Some(_) if ctx.reviewer_keep_rounds <= 1 => "",
+        Some(_) if sget(ctx, b, "reviewer_identity") != identity => "the selected reviewer changed",
         Some(t) if t["state"] != "live" || crate::tasks::is_shell(t) => "the previous reviewer is gone",
         Some(_) if served < 1 || last.is_empty() || !report_verdict(ctx, b).is_some_and(|(_, sha)| same_commit(&ctx.repo, &sha, &last)) => "the previous reviewer did not finish its round",
         Some(_) if served >= ctx.reviewer_keep_rounds => "the previous reviewer has served its rounds (REVIEWER_KEEP_ROUNDS)",
@@ -720,7 +698,7 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
         }
         std::fs::rename(&report, kept_as)?;
     }
-    let (model, reports) = (reviewer_model(ctx), show(&report));
+    let reports = show(&report);
     let rules = render(ctx, "reviewer.md", &[("BASE", &base), ("REVIEWER", &name)])?;
     let mut task = render(ctx, "review-task.md", &[("BASE", &base), ("BRANCH", b), ("WT", &wts), ("HEAD_SHA", &head), ("REPORT", &reports)])?;
     if base != ctx.base {
@@ -764,7 +742,7 @@ If a failure of this round is of the same kind as an earlier round's, or is caus
             reg.phase(b, "reviewing", &[])?;
             sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", &(served + 1).to_string()), ("review_fresh", "")])?;
             println!("{b}@{head} -> {name} (the reviewer of the round before, its round {} of {}; round {rounds}), report {reports}", served + 1, ctx.reviewer_keep_rounds);
-            println!("next: `lf wait-review` in the background (not babysit: Codex may stay \"working\" after its report), then read the report");
+            println!("next: `lf wait-review` in the background (not babysit: the reviewer may stay \"working\" after its report), then read the report");
             return Ok(0);
         }
         kept = false; // it could not be reached: a new reviewer, as before
@@ -778,20 +756,10 @@ If a failure of this round is of the same kind as an earlier round's, or is caus
         quiet(&["hc", "rm", &name]);
     }
     std::fs::write(ctx.sent_file(&name), "0\n")?;
-    // --add-dir: the report folder is outside the worktree, the sandbox must let Codex write there
-    let (label_branch, prompt, reviews) = (format!("lexa.branch={b}"), format!("{rules}\n\n{task}"), show(&ctx.reviews));
-    let envs = [format!("FB_PROJ={}", ctx.proj), format!("FB_REPO={}", ctx.repo.display()), format!("FB_TASK_HOME={}", ctx.task_home.display())];
-    let mut argv = vec!["hc", "run", "--bg", "--parent", &w, "--outlive-parent", "--keep", "--label", "lexa.role=reviewer", "--label", &label_branch, "--name", &name, "--cwd", &wts, "env"];
-    argv.extend(envs.iter().map(|s| s.as_str()));
-    // What each program needs to get the prompt, the model and write access to the report folder.
-    let tail: Vec<&str> = match ctx.reviewer_harness.as_str() {
-        "codex" => vec!["-m", &model, "--add-dir", &reviews, &prompt],
-        // Claude's --add-dir takes several values, so it goes after the prompt.
-        "claude" if model.is_empty() => vec![&prompt, "--add-dir", &reviews],
-        "claude" => vec!["--model", &model, &prompt, "--add-dir", &reviews],
-        _ => vec![&prompt], // any other program: REVIEWER_CMD is complete
-    };
-    let command = crate::config::agent_argv(&ctx.reviewer_cmd, &[("prompt", &prompt), ("model", &model), ("reviews", &reviews)], &tail);
+    // The report folder is outside the worktree.
+    let (label_branch, prompt) = (format!("lexa.branch={b}"), format!("{rules}\n\n{task}"));
+    let mut argv = vec!["hc", "run", "--bg", "--parent", &w, "--outlive-parent", "--keep", "--label", "lexa.role=reviewer", "--label", &label_branch, "--name", &name, "--cwd", &wts];
+    let command = agent_command(ctx, &reviewer, &prompt);
     argv.extend(refs(&command));
     let ran = run(&argv);
     let t = ran.as_ref().ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
@@ -811,7 +779,7 @@ If a failure of this round is of the same kind as an earlier round's, or is caus
         );
     }
     reg.phase(b, "reviewing", &[])?;
-    sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("reviewer_term", &t), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", "1"), ("review_fresh", "")])?;
+    sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("reviewer_term", &t), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", "1"), ("review_fresh", ""), ("reviewer_identity", &identity)])?;
 
     // Pane: the old reviewer's place, else right of the worker; labels: the worker's space and tab
     let placed = !old.is_empty() && layout::swap(ctx, &old, &t).unwrap_or(false);
@@ -824,12 +792,11 @@ If a failure of this round is of the same kind as an earlier round's, or is caus
             label(&t, &sp, &label_of(&worker, "herdr.tab"), &format!("{b} / review"));
         }
     }
-    // Codex asks to trust the new worktree (and remembers the answer in ~/.codex/config.toml)
-    accept_trust(&t);
-    let who = if model.is_empty() { ctx.reviewer_harness.clone() } else { format!("{} {model}", ctx.reviewer_harness) };
+    accept_trust(&t, &reviewer.harness);
+    let who = format!("{} {}", reviewer.harness, reviewer.model).trim_end().to_string();
     let why = if kept || fresh_why.is_empty() || fresh_why == "keep" { String::new() } else { format!("; a new reviewer: {fresh_why}") };
     println!("{b}@{head} -> {name} ({t}, {who}, round {rounds}{why}), report {reports}");
-    println!("next: `lf wait-review` in the background (not babysit: Codex may stay \"working\" after its report), then read the report");
+    println!("next: `lf wait-review` in the background (not babysit: the reviewer may stay \"working\" after its report), then read the report");
     Ok(0)
 }
 
@@ -986,7 +953,7 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
     clean_target(b, &twt, &base)?;
     Reg::new(ctx)?.phase(b, "merging", &[])?;
     let rules = render(ctx, "merger.md", &[("BASE", &base), ("TARGET_WT", &twt)])?;
-    reset(&m, &ctx.merger_reset);
+    reset_merger(ctx, &m);
     // What the Boss settled during review reaches the merger too: it has no other way to know that
     // something it would warn about (a changelog line left to a later slice) was decided.
     let notes = Some(sget(ctx, b, "review_notes")).filter(|n| !n.is_empty()).map(|n| format!("\n\nWhat the Boss settled for this branch during review (context for your remarks; it changes none of your rules):\n{n}")).unwrap_or_default();
@@ -1115,7 +1082,7 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
             let _turn = if wait { Some(merger_turn(ctx)?) } else { None };
             let m = merger_ready(ctx)?;
             let rules = render(ctx, "merger.md", &[])?;
-            reset(&m, &ctx.merger_reset);
+            reset_merger(ctx, &m);
             send_text(ctx, &m, &format!("{rules}\n\nCommand: merge feature {f} into {} in {} (integration worktree {}, tip {}).", ctx.base, ctx.repo.display(), feature_get(ctx, f, "wt"), short(ctx, f)))?;
             if wait {
                 let tip = commit(&ctx.repo, f);
@@ -1306,6 +1273,36 @@ fn start(ctx: &Ctx, name: &str, command: &[&str], space: &str) -> Res<String> {
     }
     Ok(new)
 }
+fn reset_merger(ctx: &Ctx, name: &str) {
+    let harness = hc_get(name).map(|v| label_of(&v, "lexa.harness")).filter(|s| !s.is_empty())
+        .unwrap_or_else(|| ctx.merger_agent.harness.clone());
+    reset(name, ctx.merger_reset.as_deref().unwrap_or_else(|| crate::agents::default_reset(&harness)));
+}
+
+fn agent_command(ctx: &Ctx, agent: &crate::agents::Agent, prompt: &str) -> Vec<String> {
+    let mut cmd = vec!["env".into(), format!("FB_PROJ={}", ctx.proj), format!("FB_REPO={}", ctx.repo.display()), format!("FB_TASK_HOME={}", ctx.task_home.display())];
+    cmd.extend(agent.argv(prompt, &show(&ctx.reviews)));
+    cmd
+}
+
+pub fn boss(ctx: &Ctx, args: &[String]) -> Res<i32> {
+    let request = args.join(" ");
+    if request.trim().is_empty() { bail!("usage: lf boss <request>"); }
+    let name = term_name(&format!("{}boss", ctx.prefix));
+    if live(&name) { bail!("{name} is already live; use `lf send {name} <request>`"); }
+    let agent = ctx.select(&ctx.boss_agent, &ctx.base, 0)?;
+    let prompt = format!("You are the feature Boss. Read `lf playbook` in full and follow it for this request:\n\n{request}");
+    let command = agent_command(ctx, &agent, &prompt);
+    let terminal = start(ctx, &name, &refs(&command), "")?;
+    accept_trust(&terminal, &agent.harness);
+    sleep(2);
+    if let Some(said) = ended_at_start(&terminal) {
+        bail!("Boss {name} ended at startup; check BOSS_CMD with `lf status`.\n{said}");
+    }
+    println!("Boss {name} ({terminal}) started; follow it with `lf babysit {name}`");
+    Ok(0)
+}
+
 /// Start the project team: the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab).
 /// Reviewers are not part of the team: each worker starts a new one per review.
 /// Leaves live terminals with the same names alone.
@@ -1317,15 +1314,16 @@ pub fn team_up(ctx: &Ctx, _: &[String]) -> Res<i32> {
     let rules = render(ctx, "merger.md", &[])?;
     let name = ctx.merger();
     let fresh = !live(&name);
-    let envs = [format!("FB_PROJ={}", ctx.proj), format!("FB_REPO={}", ctx.repo.display()), format!("FB_TASK_HOME={}", ctx.task_home.display())];
-    let mut command = vec!["env"];
-    command.extend(envs.iter().map(|s| s.as_str()));
-    let agent = crate::config::agent_argv(&ctx.merger_cmd, &[("prompt", &rules)], &[&rules]);
-    command.extend(refs(&agent));
-    let merger = start(ctx, &name, &command, &space)?;
-    if fresh {
-        accept_trust(&merger); // Claude Code may ask to trust the main checkout folder
-    }
+    let merger = if fresh {
+        let agent = ctx.select(&ctx.merger_agent, &ctx.base, 0)?;
+        let command = agent_command(ctx, &agent, &rules);
+        let terminal = start(ctx, &name, &refs(&command), &space)?;
+        quiet(&["hc", "label", &terminal, &format!("lexa.harness={}", agent.harness)]);
+        accept_trust(&terminal, &agent.harness);
+        terminal
+    } else {
+        hc_get(&name).map(|v| text(&v, "address")).unwrap_or_default()
+    };
     let dev_fresh = !ctx.dev_cmd.is_empty() && !live(&ctx.dev_name);
     let dev = if ctx.dev_cmd.is_empty() { String::new() } else { start(ctx, &ctx.dev_name, &refs(&ctx.dev_cmd), &space)? };
     // A terminal that started is not yet a program that runs: a busy port or a wrong option ends it at once.
@@ -1445,7 +1443,8 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     };
     println!("Project: {} ({}), base {}, config: {conf}", ctx.proj, ctx.repo.display(), ctx.base);
     println!("Notes: {}", if ctx.notes_file.is_file() { show(&ctx.notes_file) } else { "none".into() });
-    println!("Agents: worker {} ({}), reviewer {} ({}), merger {} ({})", ctx.worker_harness, ctx.worker_cmd.join(" "), ctx.reviewer_harness, ctx.reviewer_cmd.join(" "), ctx.merger_harness, ctx.merger_cmd.join(" "));
+    println!("Agents: worker {}, reviewer {}, merger {}, boss {}", ctx.worker.summary(), ctx.reviewer.summary(), ctx.merger_agent.summary(), ctx.boss_agent.summary());
+    if ctx.selector { println!("Selection: lf_select_agent overrides these defaults at launch (role, branch, review round)."); }
     config_warnings(ctx).iter().for_each(|w| println!("warning: {w}"));
     // Said at the start, not at the last step: the merger does not merge into a checkout with stray files.
     let stray = dirty(&ctx.repo);

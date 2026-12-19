@@ -51,7 +51,7 @@ BOSS_MODEL=${LEXA_BOSS_MODEL:-claude-opus-5-5}
 WORKER_MODEL=${LEXA_WORKER_MODEL:-claude-sonnet-5-5}
 TEAM=${LEXA_TEAM:-claude}
 if [ "$TEAM" = codex-opencode ]; then
-  BOSS_MODEL=${LEXA_BOSS_MODEL:-gpt-6.3-astra}
+  BOSS_MODEL=${LEXA_BOSS_MODEL:-gpt-6.2-sol}
   WORKER_MODEL=${LEXA_WORKER_MODEL:-openai/gpt-6.1-terra}
   NAME=${LEXA_SANDBOX_NAME:-$NAME-oc}
   BOX=${LEXA_SANDBOX_DIR:-$BOX-oc}
@@ -149,9 +149,14 @@ print(max(sol, key=lambda m: [int(x) for x in m.split('-')[1].split('.')]) if so
   worker="claude --model $WORKER_MODEL --effort medium --dangerously-skip-permissions"
   merger=$worker
   if [ "$TEAM" = codex-opencode ]; then
-    worker="opencode mini --standalone -m $WORKER_MODEL --prompt {prompt}"
-    merger="${codex[*]}"
-    reviewer=$'REVIEWER_CMD=(codex --no-daemon --dangerously-bypass-approvals-and-sandbox)\nREVIEWER_MODEL='"${LEXA_REVIEWER_MODEL:-$BOSS_MODEL}"
+    worker="opencode mini --standalone"
+    merger="codex --no-daemon --dangerously-bypass-approvals-and-sandbox"
+    reviewer="BOSS_CMD=($merger)
+BOSS_MODEL=$BOSS_MODEL
+WORKER_MODEL=$WORKER_MODEL
+MERGER_MODEL=${LEXA_MERGER_MODEL:-$BOSS_MODEL}
+REVIEWER_CMD=($merger)
+REVIEWER_MODEL=${LEXA_REVIEWER_MODEL:-$BOSS_MODEL}"
   elif [ "${LEXA_REVIEWER:-codex}" = claude ]; then reviewer="REVIEWER_CMD=(claude --model $BOSS_MODEL --dangerously-skip-permissions)"
   else reviewer=$'REVIEWER_CMD=(codex --no-daemon --dangerously-bypass-approvals-and-sandbox)\nREVIEWER_MODEL=latest-sol'; fi
   # The project's lexa-flow files are part of the project: they are committed with it, in .lexa-flow/.
@@ -201,11 +206,9 @@ NOTES
     if [ -f /home/agent/work/setup.sh ]; then bash /home/agent/work/setup.sh; fi
     lf trust >/dev/null
     if command -v opencode >/dev/null; then
-      lf install-skill .agents/skills/lexa-flow >/dev/null
-      git add .agents/skills/lexa-flow/SKILL.md
-      git commit -qm "install the project boss skill" -- .agents/skills/lexa-flow/SKILL.md
-    else
       lf install-skill >/dev/null
+    else
+      lf install-skill --link-claude >/dev/null
     fi
     : > /home/agent/work/lf-trace.jsonl'
   inbox hc server status >/dev/null && echo "sandbox $NAME is up: core running, toy repo at $TOY, home in $BOX/home"
@@ -213,13 +216,14 @@ NOTES
 worker-check) worker_check ;;
 boss)
   request=${2:-}; [ -z "$request" ] || cp "$request" "$BOX/home/work/request.md"
-  boss=(claude --model "$BOSS_MODEL" --dangerously-skip-permissions)
+  prompt="You are the feature boss for this project: load and follow the lexa-flow skill. The team's tool is \`lf\` (on PATH); the project config and notes already exist. The request from the user is in /home/agent/work/request.md. Read it and carry it out to the end."
   if [ "$TEAM" = codex-opencode ]; then
-    boss=("${codex[@]}")
     worker_check
+    inbox lf boss "$prompt"
+  else
+    inbox hc run --bg --no-parent --keep --name boss --label herdr.space= --cwd "$TOY" \
+      claude --model "$BOSS_MODEL" --dangerously-skip-permissions "$prompt" | head -1
   fi
-  inbox hc run --bg --no-parent --keep --name boss --label herdr.space= --cwd "$TOY" \
-    "${boss[@]}" "You are the feature boss for this project: load and follow the lexa-flow skill. The team's tool is \`lf\` (on PATH); the project config and notes already exist. The request from the user is in /home/agent/work/request.md. Read it and carry it out to the end." | head -1
   echo "watch: $0 screen boss | $0 sh lf status"
   ;;
 skills)
@@ -262,7 +266,10 @@ for t in json.load(sys.stdin).get('terminals', []):
   done
   echo "no RESULT.md after ${2:-45} minutes"; exit 2
   ;;
-screen) inbox hc read "${2:-boss}" --lines "${3:-40}" ;;
+screen)
+  terminal=${2:-boss}
+  if [ "$TEAM" = codex-opencode ] && [ "$terminal" = boss ]; then terminal=toy-boss; fi
+  inbox hc read "$terminal" --lines "${3:-40}" ;;
 result)
   inbox bash -c 'echo "== git log"; git log --oneline --graph -25 --all | cut -c1-110; echo; echo "== branches and worktrees"; git branch -a | tr "\n" " "; echo; git worktree list | cut -c1-110; git status --short | head -5
     echo; echo "== tasks"; lf task list | python3 -c "

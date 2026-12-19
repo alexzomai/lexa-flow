@@ -88,9 +88,9 @@ The existing sequence remains mandatory:
 1. Worker reports `ready_for_review` and the exact committed SHA.
 2. Boss reads the evidence and runs `lf review-ok <branch>` for that HEAD.
 3. Worker runs `lf review`; its reviewer stays a native child beside it.
-4. Worker reads the verdict. For changes: report `changes_requested`, fix, revalidate and request another allowance. For approval: report `approved`; the command independently checks `lf verdict`.
+4. Worker reads the verdict. For changes: fix, commit, revalidate and report `ready_for_review` once with the new SHA for another allowance. Report `changes_requested` instead only if a finding is disputed, repeats or needs a Boss decision. For approval: report `approved`; the command independently checks `lf verdict`.
 5. Boss verifies and explicitly calls `lf merge <branch>`. It refuses a registered task without its approved current SHA. Only the dedicated merger does the requested merge and post-merge checks.
-6. After the merger confirms success, Boss runs `lf task accept <ID>`. It verifies the same approved SHA, clean worktree, still-valid reviewer approval and actual ancestry into BASE. This records `merged` and dispatches eligible queued dependencies.
+6. After the merger confirms success, Boss runs `lf task accept <ID>`. It verifies the same approved SHA, clean worktree, still-valid reviewer approval and actual ancestry into the target branch. This records `merged` and dispatches eligible queued dependencies. A new slice may start before the Boss commits OpenSpec checkboxes on the integration branch. Use `git diff <integration>...<slice>` to see the slice's own edits since the branches diverged.
 7. Existing dev restart/cleanup follows. Registered tasks must be accepted before normal cleanup; durable task/report history is retained after branches/worktrees/runtime cache entries are removed.
 
 Never use acceptance as permission to push, deploy, archive OpenSpec, skip review or claim that the user's overall task is finished. Only the Boss can declare overall completion after every requested final action and decision is done.

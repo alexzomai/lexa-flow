@@ -117,7 +117,7 @@ class TaskTests(unittest.TestCase):
         # The fixture does not commit its .lexa-flow/ after every config change; git is told to overlook it, so the main checkout is clean.
         (self.repo/'.git/info').mkdir(exist_ok=True);(self.repo/'.git/info/exclude').write_text('/.lexa-f*/\n')
         # The project's config lives in the repository and is approved, as after the Boss's own edit.
-        self.conf=Conf(self);self.conf.write_text('WORKER_CMD=(fixture-worker --model fixture)\nMERGER_RESET=""\nWORKER_PORTS=4100-4120\nPREFIX=fixture-\n')
+        self.conf=Conf(self);self.conf.write_text('WORKER_CMD=(fixture-worker --model fixture)\nREVIEWER_CMD=(fixture-worker)\nMERGER_RESET=""\nWORKER_PORTS=4100-4120\nPREFIX=fixture-\n')
         self.local=self.repo/'.lexa-flow/local'
         self.brief=self.root/'brief.md';self.brief.write_text('Fixture bounded task; no secrets.')
         self.report=self.root/'report.md';self.report.write_text('Fixture evidence and checks.')
@@ -594,10 +594,9 @@ esac
             self.assertEqual(r.returncode,0,r.stderr+r.stdout)
             return r.stdout
         if tuple(map(int,spec('--version').strip().split('.')[:2]))<(2,3):self.skipTest('needs OpenSpec 2.3+')
-        spec('init','--tools','claude,codex','--profile','core','--no-animation','--scope','project')
-        for tool in ('.agents','.claude'):
-            skill=Path(tool)/'skills/openspec-propose/SKILL.md'
-            self.assertTrue((self.repo/skill).is_file());self.assertFalse((self.home/skill).exists())
+        spec('init','--tools','agents','--profile','core','--no-animation','--scope','project')
+        skill=Path('.agents/skills/openspec-propose/SKILL.md')
+        self.assertTrue((self.repo/skill).is_file());self.assertFalse((self.home/skill).exists())
         spec('new','change','pay')
         change=self.repo/'openspec/changes/pay'
         (change/'proposal.md').write_text('## Why\n\nCustomers need to pay for their orders using their preferred payment provider.\n\n## What Changes\n\n- Add payments.\n')
@@ -662,7 +661,7 @@ esac
         def run(*a):return subprocess.run([BIN,*map(str,a)],cwd=self.root,env=self.env,text=True,capture_output=True)
         boss=run('playbook');self.assertEqual(boss.returncode,0);self.assertIn('Slice every feature',boss.stdout);self.assertNotIn('$F/',boss.stdout)
         # OpenSpec 2.1 and newer installs its skills for every project on the machine unless told to keep them in the repository.
-        self.assertIn('openspec init --tools claude,codex --profile core --no-animation --scope project',boss.stdout)
+        self.assertIn('openspec init --tools agents --profile core --no-animation --scope project',boss.stdout)
         self.assertIn('openspec update --dry-run',boss.stdout)
         self.assertIn('Never stage a whole skills directory',boss.stdout)
         self.assertIn('openspec validate <branch> --type change --strict',boss.stdout)
@@ -683,11 +682,99 @@ esac
     def test_skill_is_installed_into_one_project_without_touching_its_history(self):
         (self.repo/'.git/info/exclude').write_text('')   # here git sees .lexa-flow/, as in a real project
         r=self.call(cmd='install-skill');self.assertIn('other projects are not affected',r.stdout)
-        skill=self.repo/'.claude/skills/lexa-flow/SKILL.md';self.assertIn('lf playbook',skill.read_text())
+        skill=self.repo/'.agents/skills/lexa-flow/SKILL.md';self.assertIn('lf playbook',skill.read_text())
+        self.assertFalse((self.repo/'.claude').exists())
         self.assertFalse((self.home/'.claude/skills').exists());self.assertEqual(self.git('status','--porcelain'),'?? .lexa-flow/')   # the project's config, not the skill
         self.call(cmd='install-skill');self.assertEqual((self.repo/'.git/info/exclude').read_text().count('lexa-flow'),1)
-        t=self.launch(self.add());self.assertFalse((Path(t['worktree'])/'.claude').exists())
+        t=self.launch(self.add());self.assertFalse((Path(t['worktree'])/'.agents').exists())
         self.call('--remove',cmd='install-skill');self.assertFalse(skill.exists());self.assertIn('no lexa-flow skill',self.call('--remove',cmd='install-skill').stdout)
+    def test_skill_link_is_relative_idempotent_and_never_replaces_other_files(self):
+        skill=self.repo/'.agents/skills/lexa-flow';link=self.repo/'.claude/skills/lexa-flow'
+        self.call(cmd='install-skill')
+        for _ in range(2):self.call('--link-claude',cmd='install-skill')
+        self.assertFalse(os.readlink(link).startswith('/'));self.assertEqual(link.resolve(),skill)
+        self.assertEqual(self.git('status','--porcelain'),'')
+        self.call('--remove',cmd='install-skill');self.assertFalse(link.is_symlink());self.assertFalse(skill.exists())
+        link.mkdir();(link/'keep').write_text('mine')
+        for args in [('--force','--link-claude'),('--unknown',),('a','b'),('--link-claude','custom')]:
+            self.assertEqual(self.call(*args,cmd='install-skill',ok=False).returncode,1)
+        self.assertFalse(skill.exists());self.assertEqual((link/'keep').read_text(),'mine')
+        skill.symlink_to(link);self.call('--force',cmd='install-skill',ok=False)
+        self.assertFalse((link/'SKILL.md').exists())
+        self.call('agents','--link-claude',cmd='install-skill')
+        self.assertTrue((self.home/'.claude/skills/lexa-flow').is_symlink())
+        self.call('agents','--remove',cmd='install-skill')
+        self.assertFalse((self.home/'.claude/skills/lexa-flow').is_symlink())
+    def test_role_selection_for_all_four_launches(self):
+        self.conf.write_text('''PREFIX=fixture-
+AGENT_HARNESS=my-agent
+AGENT_MODEL=default
+BOSS_MODEL=planner
+MERGER_CMD=(merge-cli --role={role} --input {prompt} --engine {model})
+MERGER_MODEL=integrator
+WORKER_HARNESS=opencode
+WORKER_MODEL=provider/builder
+REVIEWER_HARNESS=codex
+REVIEWER_MODEL=review-model
+''')
+        self.call('Please keep {model} and {role}',cmd='boss')
+        c=self.calls('run')[-1];self.assertEqual(c[-4:-1],['my-agent','--model','planner'])
+        self.assertIn('Please keep {model} and {role}',c[-1]);self.assertIn('--no-parent',c)
+        self.assertIn('FB_PROJ=fixture',c);self.assertIn('FB_TASK_HOME='+str(self.root/'durable'),c)
+        self.assertIn('already live',self.call('duplicate',cmd='boss',ok=False).stderr)
+        self.call(cmd='team-up');c=self.calls('run')[-1]
+        self.assertEqual(c[-6:-3],['merge-cli','--role=merger','--input']);self.assertEqual(c[-2:],['--engine','integrator'])
+        self.ready();c=self.calls('run')[-1];self.assertEqual(c[-7:-1],['opencode','mini','--standalone','-m','provider/builder','--prompt'])
+        self.call('feature',cmd='review');c=self.calls('run')[-1]
+        self.assertEqual(c[-6:-2],['codex','-m','review-model','--add-dir'])
+    def test_selection_is_trusted_branch_aware_and_replaces_kept_reviewer(self):
+        self.conf.write_text('''AGENT_HARNESS=runner
+AGENT_MODEL=normal
+REVIEWER_KEEP_ROUNDS=3
+lf_select_agent() {
+  case "$1:$2:$3" in
+    worker:feature:0) WORKER_CMD=(writer --profile {model} {prompt}); WORKER_MODEL=branch-model ;;
+    reviewer:feature:2) REVIEWER_MODEL=deep ;;
+    boss:main:0) return 1 ;;
+  esac
+}
+''')
+        self.assertIn('lf_select_agent failed',self.call('request',cmd='boss',ok=False).stderr)
+        self.assertFalse(self.calls('run'))
+        t=self.ready();self.assertEqual(self.calls('run')[-1][-4:-1],['writer','--profile','branch-model'])
+        self.call('feature',cmd='review');self.assertEqual(self.calls('run')[-1][-4:-1],['runner','--model','normal'])
+        head=self.git('rev-parse','HEAD',where=t['worktree'])
+        (self.local/'reviews/review-feature.md').write_text(f'feature@{head}: CHANGES REQUESTED — retry\n')
+        self.term('fixture-review-feature',status='idle')
+        self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
+        self.assertEqual(self.calls('run')[-1][-4:-1],['runner','--model','deep'])
+    def test_review_selection_failure_preserves_allowance_and_local_policy_wins(self):
+        self.ready()
+        self.conf.write_text(self.conf.read_text()+'lf_select_agent() { return 1; }\n')
+        self.assertIn('lf_select_agent failed',self.call('feature',cmd='review',ok=False).stderr)
+        override=self.local/'config.env'
+        override.write_text('lf_select_agent() { touch selected; REVIEWER_CMD=(codex); REVIEWER_MODEL=latest-sol; }\n')
+        self.call('feature',cmd='review',ok=False)
+        self.assertFalse((self.repo/'selected').exists())
+        self.call(cmd='trust')
+        self.assertIn('no matching cached model',self.call('feature',cmd='review',ok=False).stderr)
+        self.assertEqual(len(self.calls('run')),1)
+        cache=self.home/'.codex/models_cache.json';cache.parent.mkdir(exist_ok=True)
+        cache.write_text(json.dumps({'models':[{'slug':'gpt-6.9-sol'},{'id':'gpt-6.10-sol'}]}))
+        self.call('feature',cmd='review')
+        self.assertIn('gpt-6.10-sol',self.calls('run')[-1])
+    def test_missing_role_and_model_do_not_launch_defaults(self):
+        self.conf.write_text('BASE=main\n')
+        self.assertIn('worker not configured',self.call(cmd='status').stdout)
+        for cmd,args in [('boss',[]),('boss',['hello']),('team-up',[]),('mkworker',['feature','worker',self.brief])]:
+            self.assertEqual(self.call(*args,cmd=cmd,ok=False).returncode,1)
+        self.conf.write_text('BOSS_CMD=(agent --pick {model})\n')
+        self.assertIn('BOSS_MODEL',self.call('request',cmd='boss',ok=False).stderr)
+        self.assertFalse(self.calls('run'))
+        self.conf.write_text('AGENT_HARNESS=agent\nAGENT_MODEL=default\nBOSS_MODEL=""\n')
+        self.assertIn('hc run did not start',self.call('request',cmd='boss',env={'HC_RUN_ERROR':'refused'},ok=False).stderr)
+        self.assertNotIn('--model',self.calls('run')[-1])
+        self.assertIn('ended at startup',self.call('request',cmd='boss',env={'HC_NEW_STATE':'finished'},ok=False).stderr)
     def test_review_without_a_verdict_is_not_a_round_and_any_reviewer_program_works(self):
         conf=self.conf;conf.write_text(conf.read_text()+'MAX_REVIEW_ROUNDS=1\nREVIEWER_MODEL=none\nREVIEWER_CMD=(other-reviewer --flag)\n')
         t=self.ready();self.call('feature',cmd='review');call=self.calls('run')[-1]
@@ -726,16 +813,16 @@ esac
         def review(extra):
             conf.write_text(base+extra);t=self.ready() if not hasattr(self,'_t') else self._t;self._t=t
             self.call('feature',cmd='review-ok');self.call('feature',cmd='review');c=self.calls('run')[-1];return c[c.index('env')+4:]
-        c=review('');self.assertEqual(c[:6],['codex','--no-daemon','-s','workspace-write','-a','never']);self.assertEqual(c[6],'-m');self.assertEqual(c[8],'--add-dir');self.assertIn('Check the branch',c[-1])
+        c=review('REVIEWER_CMD=(codex --no-daemon -s workspace-write -a never)\nREVIEWER_MODEL=chosen\n');self.assertEqual(c[:6],['codex','--no-daemon','-s','workspace-write','-a','never']);self.assertEqual(c[6:8],['-m','chosen']);self.assertEqual(c[8],'--add-dir');self.assertIn('Check the branch',c[-1])
         c=review('REVIEWER_CMD=(env X=1 /opt/bin/claude --permission-mode auto)\nREVIEWER_MODEL=claude-opus-5-5\n')
         self.assertEqual(c[:7],['env','X=1','/opt/bin/claude','--permission-mode','auto','--model','claude-opus-5-5']);self.assertIn('Check the branch',c[7]);self.assertEqual(c[8],'--add-dir')
         c=review('REVIEWER_CMD=(claude)\n');self.assertIn('Check the branch',c[1]);self.assertNotIn('--model',c)
         c=review('REVIEWER_CMD=(wrapper.sh)\nREVIEWER_HARNESS=codex\nREVIEWER_MODEL=gpt-x\n');self.assertEqual(c[:3],['wrapper.sh','-m','gpt-x'])
         c=review('REVIEWER_CMD=(my-agent --out {reviews} --prompt {prompt} --yes)\n');self.assertEqual(c[0:2],['my-agent','--out']);self.assertTrue(c[2].endswith('/reviews'));self.assertIn('Check the branch',c[4]);self.assertEqual(c[5:],['--yes'])
         conf.write_text(base+'WORKER_CMD=(my-agent run --task {prompt} --yes)\nREVIEWER_HARNESS=other\n')
-        out=self.call(cmd='status').stdout;self.assertIn('Agents: worker other (my-agent run',out);self.assertIn('reviewer other',out)
+        out=self.call(cmd='status').stdout;self.assertIn('Agents: worker my-agent (my-agent run',out);self.assertIn('reviewer other',out)
         self.launch(self.add('second','b.txt'));c=self.calls('run')[-1];i=c.index('my-agent');self.assertEqual(c[i:i+3],['my-agent','run','--task']);self.assertEqual(c[i+4:],['--yes'])
-        conf.write_text(base+'WORKER_HARNESS=gemini\n');self.assertIn('WORKER_HARNESS must be claude, codex or other',self.call(cmd='status',ok=False).stderr)
+        conf.write_text(base+'WORKER_HARNESS=gemini\n');self.assertIn('worker gemini (fixture-worker',self.call(cmd='status').stdout)
     def test_merge_wait_reports_what_git_says_and_the_team_can_be_stopped(self):
         self.env['LEXA_FLOW_TEST_FAST']='1';self.call(cmd='team-up');t=self.launch(self.add());self.change(t);self.approve(t)
         def merger(state):
@@ -771,12 +858,15 @@ esac
     def test_trust_dialog_of_a_new_worktree_is_accepted_for_each_agent_program(self):
         del self.env['LEXA_FLOW_NO_TRUST'];self.env['LEXA_FLOW_TEST_FAST']='1';self.env['HC_NEW_STATUS']='blocked';self.env['MAX_PARALLEL_WORKERS']='4'
         # Claude Code: the cursor starts on "No, exit", so it must move before Enter
+        self.env['WORKER_HARNESS']='claude'
         self.env['HC_NEW_SCREEN']='Do you trust the files in this folder?\n❯ No, exit\n  Yes, I trust this folder\n'
         t=self.launch(self.add('one'));keys=[c[1:] for c in self.calls('keys')];self.assertEqual(keys,[[t['terminal'],'down'],[t['terminal'],'enter']])
         # Codex: one Enter
+        self.env['WORKER_HARNESS']='codex'
         self.env['HC_NEW_SCREEN']='Do you trust the contents of this directory?\n> 1. Trust this folder and continue\n'
         t=self.launch(self.add('two','b.txt'));self.assertEqual([c[1:] for c in self.calls('keys')][2:],[[t['terminal'],'enter']])
         # a Claude reviewer: Claude asks about the report folder it gets with --add-dir, after the worktree itself
+        self.env['WORKER_HARNESS']='claude'
         self.env['HC_NEW_SCREEN']='Do you trust the files in this folder?\n❯ No, exit\n  Yes, I trust this folder\n'
         self.env['HC_NEXT_SCREEN']='|||Adding a new directory:\n❯ No, exit\n  Yes, add it\n'
         t=self.launch(self.add('four','d.txt'));self.assertEqual([c[2] for c in self.calls('keys')][3:],['down','enter','down','enter']);del self.env['HC_NEXT_SCREEN']
@@ -1447,7 +1537,7 @@ esac
         self.assertIn('no such space',self.run_cmd('layout','rm-folder','/no/such/folder').stdout)
         self.assertNotEqual(self.run_cmd('layout','nonsense').returncode,0)
     def test_every_command_explains_itself(self):
-        for cmd in ['task','feature','merge','archive-check','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','lessons','trust','restart-dev','layout','playbook','install-skill','roles']:
+        for cmd in ['boss','task','feature','merge','archive-check','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','lessons','trust','restart-dev','layout','playbook','install-skill','roles']:
             r=subprocess.run([BIN,cmd,'--help'],cwd=self.root,env=self.env,text=True,capture_output=True)
             self.assertEqual(r.returncode,0,cmd);self.assertIn('lf '+cmd,r.stdout)
         r=subprocess.run([BIN,'nonsense'],cwd=self.repo,env=self.env,text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr)

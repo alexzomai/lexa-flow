@@ -3,6 +3,7 @@
 //!   local/                                     this machine's working state and its own config.env; ignored by git
 //! The config is bash and is executed, so it runs only once the user approved its text (`lf trust`).
 use crate::bail;
+use crate::agents::Agent;
 use crate::util::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -49,17 +50,14 @@ pub struct Ctx {
     pub dev_port: String,
     pub dev_cmd: Vec<String>,
     pub worker_ports: String,
-    pub worker_cmd: Vec<String>,
-    pub merger_cmd: Vec<String>,
-    pub reviewer_cmd: Vec<String>,
-    pub reviewer_model: String,
-    /// Which agent program each command starts: claude, codex or other.
-    pub worker_harness: String,
-    pub merger_harness: String,
-    pub reviewer_harness: String,
+    pub boss_agent: Agent,
+    pub worker: Agent,
+    pub merger_agent: Agent,
+    pub reviewer: Agent,
+    pub selector: bool,
     pub copy: Vec<String>,
     pub wt_setup: String,
-    pub merger_reset: String,
+    pub merger_reset: Option<String>,
     /// The Boss terminal this command runs in, if any. Never guessed from focus.
     pub boss: Option<String>,
 }
@@ -71,10 +69,14 @@ const DUMP: &str = r#"
 if [ -n "$1" ]; then bash -n "$1" || exit 3; . "$1"; fi
 # This machine's overrides come second, so they win.
 if [ -n "$2" ]; then bash -n "$2" || exit 4; . "$2"; fi
-for v in BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS REVIEWER_KEEP_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB LESSONS_FILE MAX_LESSONS_KB WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
+if declare -F lf_select_agent >/dev/null; then
+  printf 'S\0SELECTOR\0%s\0' 1
+  if [ -n "$3" ]; then lf_select_agent "$3" "$4" "$5" >/dev/null || exit 5; fi
+fi
+for v in BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS REVIEWER_KEEP_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB LESSONS_FILE MAX_LESSONS_KB FB_TASK_HOME {AGENT,BOSS,WORKER,MERGER,REVIEWER}_{HARNESS,MODEL}; do
   eval "[ \"\${$v+x}\" ]" && eval "printf 'S\\0%s\\0%s\\0' \"$v\" \"\${$v}\""
 done
-for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY PROJECT_KIND; do
+for v in BOSS_CMD WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY PROJECT_KIND; do
   eval "n=\${#$v[@]}"; printf 'A\0%s\0%s\0' "$v" "$n"
   [ "$n" -gt 0 ] && eval "printf '%s\\0' \"\${$v[@]}\""
 done
@@ -101,18 +103,21 @@ pub fn locate() -> Res<(PathBuf, String)> {
     Ok((repo, proj))
 }
 
-pub fn load() -> Res<Ctx> {
-    let (repo, proj) = locate()?;
-    // The project's files are read from the main checkout only, never from a worker's worktree: a
-    // branch must not be able to change the rules of the team that works on it.
-    let home_dir = repo.join(".lexa-flow");
-    let state = home_dir.join("local");
+struct Settings {
+    scalars: HashMap<String, String>,
+    arrays: HashMap<String, Vec<String>>,
+}
+
+fn settings(repo: &std::path::Path, role: &str, branch: &str, round: i64) -> Res<Settings> {
     // The config is bash and gets executed, and a clone or a merge can change it: it runs only
     // when the user approved exactly this text.
-    crate::trust::check(&repo)?;
-    let [conf, local_conf] = crate::trust::files(&repo).map(|(_, f)| f.is_file().then_some(f));
+    crate::trust::check(repo)?;
+    let [conf, local_conf] = crate::trust::files(repo).map(|(_, f)| f.is_file().then_some(f));
     let arg = |c: &Option<PathBuf>| c.as_ref().map(|c| show(c)).unwrap_or_default();
-    let o = run(&["bash", "-c", DUMP, "lexa-flow-config", &arg(&conf), &arg(&local_conf)])?;
+    let o = exec(&["bash", "-c", DUMP, "lexa-flow-config", &arg(&conf), &arg(&local_conf), role, branch, &round.to_string()], Some(repo), None)?;
+    if o.code == 5 {
+        bail!("lf_select_agent failed for {role}; check the function in .lexa-flow/config.env and its local override, then run `lf trust`");
+    }
     if !o.ok() {
         // Bash quotes the offending line in its message, and a config line may hold a secret: only the line number is shown.
         let file = arg(if o.code == 4 { &local_conf } else { &conf });
@@ -136,6 +141,44 @@ pub fn load() -> Res<Ctx> {
             _ => {}
         }
     }
+    Ok(Settings { scalars, arrays })
+}
+
+impl Settings {
+    fn agent(&self, role: &'static str) -> Agent {
+        let key = role.to_uppercase();
+        let cmd = self.arrays.get(&format!("{key}_CMD")).cloned().unwrap_or_default();
+        let harness = self.scalars.get(&format!("{key}_HARNESS")).filter(|v| !v.is_empty());
+        let model = self.scalars.get(&format!("{key}_MODEL"));
+        if role == "merger" && cmd.is_empty() && harness.is_none() && !self.scalars.contains_key("AGENT_HARNESS") {
+            let mut agent = self.agent("worker");
+            agent.role = role;
+            if let Some(model) = model { agent.model = model.clone(); }
+            return agent;
+        }
+        let default = if cmd.is_empty() { self.scalars.get("AGENT_HARNESS") } else { None };
+        Agent::new(role, cmd, harness.or(default).cloned(), model.or(self.scalars.get("AGENT_MODEL")).cloned().unwrap_or_default())
+    }
+}
+
+impl Ctx {
+    pub fn select(&self, default: &Agent, branch: &str, round: i64) -> Res<Agent> {
+        let agent = if self.selector {
+            settings(&self.repo, default.role, branch, round)?.agent(default.role)
+        } else {
+            default.clone()
+        };
+        agent.resolve()
+    }
+}
+
+pub fn load() -> Res<Ctx> {
+    let (repo, proj) = locate()?;
+    let home_dir = repo.join(".lexa-flow");
+    let state = home_dir.join("local");
+    let [conf, local_conf] = crate::trust::files(&repo).map(|(_, f)| f.is_file().then_some(f));
+    let cfg = settings(&repo, "", "", 0)?;
+    let Settings { scalars, arrays } = &cfg;
     let set = |k: &str| scalars.get(k).cloned();
     let get = |k: &str, d: &str| scalars.get(k).filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| d.to_string());
     let arr = |k: &str| arrays.get(k).cloned().unwrap_or_default();
@@ -152,34 +195,6 @@ pub fn load() -> Res<Ctx> {
     let reviews = PathBuf::from(get("REVIEWS", &show(&state.join("reviews"))));
     let task_home = PathBuf::from(get("FB_TASK_HOME", &show(&state.join("tasks"))));
     let prefix = set("PREFIX").unwrap_or_else(|| format!("{proj}-")); // an explicitly empty prefix is kept
-    let mut worker_cmd = arr("WORKER_CMD");
-    if worker_cmd.is_empty() {
-        worker_cmd = ["claude", "--model", "claude-opus-5-5", "--effort", "medium", "--permission-mode", "auto"].map(String::from).to_vec();
-    }
-    let mut merger_cmd = arr("MERGER_CMD");
-    if merger_cmd.is_empty() {
-        merger_cmd = worker_cmd.clone();
-    }
-    // Reviewer: Codex by default; `review` adds the model (REVIEWER_MODEL)
-    let mut reviewer_cmd = arr("REVIEWER_CMD");
-    if reviewer_cmd.is_empty() {
-        reviewer_cmd = ["codex", "--no-daemon", "-s", "workspace-write", "-a", "never"].map(String::from).to_vec();
-    }
-    let harness_of = |key: &str, cmd: &[String]| -> Res<String> {
-        match set(key) {
-            None => Ok(harness(cmd).to_string()),
-            Some(h) if ["claude", "codex", "other"].contains(&h.as_str()) => Ok(h),
-            Some(h) => Err(fail(format!("{key} must be claude, codex or other (not {h})"))),
-        }
-    };
-    let (worker_harness, merger_harness) = (harness_of("WORKER_HARNESS", &worker_cmd)?, harness_of("MERGER_HARNESS", &merger_cmd)?);
-    // REVIEWER_MODEL=none is the older way to say "not Codex, add nothing".
-    let reviewer_harness = if get("REVIEWER_MODEL", "") == "none" && set("REVIEWER_HARNESS").is_none() { "other".to_string() } else { harness_of("REVIEWER_HARNESS", &reviewer_cmd)? };
-    let reset_default = match merger_harness.as_str() {
-        "claude" => "/clear",
-        "codex" => "/new",
-        _ => "",
-    };
     let mut copy = arr("COPY");
     // The default is for a config that does not mention COPY; `COPY=()` copies nothing.
     if copy.is_empty() && set("COPY_SET").is_none() {
@@ -213,15 +228,16 @@ pub fn load() -> Res<Ctx> {
         dev_port: get("DEV_PORT", ""),
         dev_cmd: arr("DEV_CMD"),
         worker_ports: get("WORKER_PORTS", "3100-3199"),
-        reviewer_model: get("REVIEWER_MODEL", "latest-sol"),
+        boss_agent: cfg.agent("boss"),
+        worker: cfg.agent("worker"),
+        merger_agent: cfg.agent("merger"),
+        reviewer: cfg.agent("reviewer"),
+        selector: set("SELECTOR").is_some(),
         wt_setup: get("WT_SETUP", ""),
         // Slash command that gives the merger a fresh context before each merge (empty: keep the context)
-        merger_reset: set("MERGER_RESET").unwrap_or_else(|| reset_default.into()),
-        worker_harness,
-        merger_harness,
-        reviewer_harness,
+        merger_reset: set("MERGER_RESET"),
         boss: env("HC_TERMINAL_ID"),
-        repo, proj, home_dir, conf, local_conf, prefix, state, reviews, task_home, worker_cmd, merger_cmd, reviewer_cmd, copy,
+        repo, proj, home_dir, conf, local_conf, prefix, state, reviews, task_home, copy,
     };
     if ctx.max_parallel < 1 {
         bail!("MAX_PARALLEL_WORKERS must be positive");
@@ -236,28 +252,6 @@ pub fn load() -> Res<Ctx> {
     crate::state::init(&ctx.state_file).map_err(|_| fail("cannot initialize runtime state safely"))?;
     crate::hints::validate(&ctx)?;
     Ok(ctx)
-}
-
-/// The agent program a command starts, from the program's name: claude, codex or other.
-/// `env VAR=value …` in front of it is skipped; a wrapper script is "other" unless the config says more.
-pub fn harness(cmd: &[String]) -> &'static str {
-    let program = cmd.iter().find(|a| a.as_str() != "env" && !a.contains('=') && !a.starts_with('-')).map(|a| a.rsplit('/').next().unwrap_or(a));
-    match program {
-        Some("claude") => "claude",
-        Some("codex") => "codex",
-        _ => "other",
-    }
-}
-
-/// An agent command with its prompt. `{prompt}` (and other `{name}` placeholders) in the command are
-/// filled in; a command without `{prompt}` gets `tail` appended, which ends with the prompt.
-pub fn agent_argv(cmd: &[String], vars: &[(&str, &str)], tail: &[&str]) -> Vec<String> {
-    let fill = |a: &String| vars.iter().fold(a.clone(), |s, (k, v)| s.replace(&format!("{{{k}}}"), v));
-    let mut argv: Vec<String> = cmd.iter().map(fill).collect();
-    if !cmd.iter().any(|a| a.contains("{prompt}")) {
-        argv.extend(tail.iter().map(|s| s.to_string()));
-    }
-    argv
 }
 
 /// Slicing depths: name, changed lines a slice should stay under (0: no limit), what the Boss does.

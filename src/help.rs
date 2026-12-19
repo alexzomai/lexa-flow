@@ -3,6 +3,11 @@
 
 pub fn of(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
+        "boss" => "lf boss <request>
+User. Start a new independent <PREFIX>boss terminal in the main checkout with the request and a
+pointer to `lf playbook`. Uses BOSS_HARNESS, BOSS_MODEL and BOSS_CMD; does not change a running session.
+Alternatively ask your current agent to read `lf playbook`. Exit 0: started. Exit 1: empty request,
+already live (`lf send <name> <request>`), invalid selection, untrusted config or startup failure.",
         "archive-check" => "lf archive-check <change>
 Merger. Read-only, immediately before each user-confirmed archive, in merge order.
 Checks the clean main checkout on BASE, an active local change with at least one task and
@@ -17,6 +22,9 @@ open tasks and open features one per line (finished ones are counted; the JSON i
 `lf feature list`), worktrees, branches not merged into BASE, OpenSpec changes (warning if
 `openspec list` is unavailable or fails), unpushed commits.
 Use it after a restart or context compaction instead of relying on memory.
+Agents shows static defaults, not the result of an optional lf_select_agent function. Set
+AGENT_HARNESS and AGENT_MODEL or configure each role separately (`lf playbook config`).
+New launches require a harness or command. Failed selection exits 1 before starting the agent.
 Lines that start with `warning:` name what needs you: an agent program of the config that is not
 installed (a wrong flag shows only when the program starts), a WT_SETUP script that is not in the
 repository, stray files in the main checkout (no
@@ -181,12 +189,9 @@ A reviewer whose program ends right after it starts (a wrong REVIEWER_CMD) is an
 with what it printed: the round and the allowance are not used up. The same when hc refuses the
 terminal: the error carries hc's reason. The reviewer's terminal is <PREFIX>review-<branch>, shortened
 and cleaned when the branch name is longer or holds what a terminal name cannot.
-The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends on the program
-(recognised by name, or set with REVIEWER_HARNESS=claude|codex|other):
-  codex   -m <model> --add-dir <reviews> <prompt>
-  claude  [--model <model>] <prompt> --add-dir <reviews>
-  other   <prompt>
-A command that contains {prompt} gets nothing appended; {model} and {reviews} are filled in too.
+Set REVIEWER_HARNESS and REVIEWER_MODEL or use REVIEWER_CMD with {model}, {reviews} and {prompt}.
+See `lf playbook config` for CLI conventions. An invalid selection exits 1 without consuming the
+allowance. A different command, model or harness starts a fresh reviewer even within KEEP_ROUNDS.
 Report: <reviews>/review-<branch>.md; earlier rounds are kept as review-<branch>.<sha>.md. From the second
 round on the reviewer gets those reports and the diff since the last reviewed commit: it repeats what
 failed first, then goes through the rest of the task. A reviewer tests the result by using it (browser,
@@ -233,17 +238,19 @@ Anyone. Prints instructions that ship with this build, so they always match its 
   tasks   the durable task and feature contract
   config  the per-project config template for <repository>/.lexa-flow/config.env
 The boss playbook is long: redirect it to a file and read the whole file.",
-        "install-skill" => "lf install-skill [--force] [--remove] [project|claude|agents|DIR]
+        "install-skill" => "lf install-skill [--force] [--remove] [--link-claude] [project|agents|DIR]
 User or setup. The program is installed once per machine and does nothing until it is called.
 The skill decides where an agent offers the feature boss role. It is a short SKILL.md that tells
 the agent to run `lf playbook`:
-  project  (default) <this repository>/.claude/skills/lexa-flow/: this project only. Ignored by git
+  project  (default) <this repository>/.agents/skills/lexa-flow/: this project only. Ignored by git
            locally, so it is not committed and workers' worktrees do not get it.
-  claude   ~/.claude/skills/lexa-flow/: every project of this user
-  agents   ~/.agents/skills/lexa-flow/: the same for agents that read that folder
+  agents   ~/.agents/skills/lexa-flow/: every project of this user
+  claude   legacy direct install in ~/.claude/skills/lexa-flow/
   DIR      any other skills directory, e.g. <repository>/.agents/skills/lexa-flow
---remove takes the skill away again. Replaces an older lexa-flow skill; refuses a foreign SKILL.md
-unless --force. Safe to rerun.",
+Setup agent: decide from the Boss's skill discovery paths. Only if it needs .claude/skills instead
+of .agents/skills, add --link-claude (project or agents). Creates a relative link in the same scope.
+--remove also removes the matching link. Exit 1 for invalid arguments, conflicting links/directories,
+or a foreign SKILL.md without --force. Existing links and conflicting directories are never replaced.",
         "lessons" => "lf lessons [list]
 lf lessons add [--task <ID or branch>] <text>
 lf lessons rm <number>

@@ -7,12 +7,11 @@
 </p>
 
 <p align="center">
-  <b>Turn one Claude Code session into a feature boss that runs a whole team of coding agents.</b><br>
-  Parallel Claude workers in isolated worktrees, a fresh Codex reviewer for every review, a dedicated merger, all in one Herdr window.
+  <b>Run a team of coding agents from one session.</b><br>
+  Choose a harness and model for each role. Workers run in parallel in separate worktrees, with independent review and a dedicated merger.
 </p>
 
 <p align="center">
-  <a href="https://docs.anthropic.com/en/docs/claude-code/skills"><img alt="Claude Code skill" src="https://img.shields.io/badge/Claude%20Code-skill-D97757?style=flat-square"></a>
   <a href="https://herdr.dev/"><img alt="Runs on Herdr" src="https://img.shields.io/badge/runs%20on-Herdr-111111?style=flat-square"></a>
   <a href="https://github.com/Fission-AI/OpenSpec"><img alt="OpenSpec ready" src="https://img.shields.io/badge/OpenSpec-ready-2EA44F?style=flat-square"></a>
   <img alt="macOS | Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?style=flat-square">
@@ -39,7 +38,7 @@ One agent in one checkout is a bottleneck: it works on one thing at a time, revi
 - **You** talk only to the boss: what to build, and whether the result is right.
 - **The boss** plans, hands out tasks, gates reviews and merges. It never writes product code.
 - **Workers** build features in parallel, each in its own branch, worktree, port and app space.
-- **Reviewers** are a different model (Codex), started fresh for every round, so they have no stake in the code. They test the result by using it (the page in a browser, the endpoints, the commands) and do not review the code: how it is written and tested is between the worker and the boss.
+- **Reviewers** test the result as a user would, in a browser, through an API or on the command line.
 - **The merger** is the only agent that touches the main branch.
 
 Every handoff is checked by the tool, not by trust: a review only runs for the exact commit the boss allowed, and a merge only happens when the verdict matches the branch's current HEAD.
@@ -52,7 +51,7 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 - **Any kind of project, with hints for yours.** The loop is the same for a web app, a CLI or a data pipeline. `PROJECT_KIND` adds hints for that kind (what to check on a phone and on a desktop, how to cut the work, what a reviewer should try). They are suggestions: the agents decide what applies. The boss can disagree with one, tell you, and edit a copy for that project (`lf hints`).
 - **Lessons from earlier tasks.** When a task taught something the next worker would have to find out again (where a solution already lives, an approach that failed), the boss keeps it with `lf lessons add`. Every worker and reviewer gets the list, so a solved problem is not solved twice.
 - **Parallel workers.** `lf mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
-- **Cross-model review of the result.** Each review gets a new Codex reviewer in a pane beside the worker. It uses what the branch changes as the task asks it to work and reports what it saw go wrong, not how to rewrite the code or which tests to add. The worker reads the verdict and fixes findings itself.
+- **Independent review.** By default each round starts a fresh reviewer beside the worker. It uses what the branch changes as the task asks it to work and reports what it saw go wrong, not how to rewrite the code or which tests to add. The worker reads the verdict and fixes findings itself.
 - **Commit-pinned verdicts.** `lf verdict` returns `APPROVED`, `STALE` (the base changed the same files) or `NONE`, and `lf merge` refuses anything but `APPROVED` for the current HEAD.
 - **Bounded review loops.** After `MAX_REVIEW_ROUNDS` the boss stops and asks you instead of looping forever. A review that ended without a verdict (the reviewer crashed) is not a round.
 - **Self-healing babysitting.** One `babysit` watches a worker for its whole task: it resumes dropped API connections, waits out usage limits, and ends only when the worker needs the boss (blocked on a prompt, gone, or a turn that ended without a report). A report the boss already received wakes nobody a second time.
@@ -70,10 +69,10 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 
 | Role | Agent | Where it runs | Lifetime |
 | --- | --- | --- | --- |
-| Boss | Claude Code (your session) | main checkout | the whole session |
-| Worker | Claude | own worktree, own app space, own port | one branch |
-| Reviewer | Codex | pane right of its worker | one review round |
-| Merger | Claude | main checkout, `MERGE_TAB` tab | standing, context reset before each merge |
+| Boss | `BOSS_HARNESS` | main checkout | the whole session |
+| Worker | `WORKER_HARNESS` | own worktree, own app space, own port | one branch |
+| Reviewer | `REVIEWER_HARNESS` | pane right of its worker | one review round |
+| Merger | `MERGER_HARNESS` | main checkout, `MERGE_TAB` tab | standing, context reset before each merge |
 | Dev server | `DEV_CMD` | `DEV_TAB` tab | standing, restarted after each merge |
 
 With [OpenSpec](https://github.com/Fission-AI/OpenSpec), branch = worktree = change id. The boss creates each worker's change in the main checkout before the worktree exists; a shared multi-worker plan stays with the boss. Projects without OpenSpec work too, with plain branches.
@@ -87,12 +86,12 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
 The program is everything the team runs. Installed, it does nothing until it is called, and it carries its own instructions: `lf playbook` prints the boss's playbook for exactly that build.
 
-The skill decides where your agent offers the feature boss role. It is a few lines that tell the agent to read the playbook, so it never goes stale. By default it goes into the current project (`.claude/skills/lexa-flow/`, ignored by git locally), so you can run a big project through lexa-flow and keep working on small ones the usual way. `lf install-skill --remove` takes it away.
+The skill decides where your agent offers the feature boss role. It is a few lines that tell the agent to read the playbook, so it never goes stale. By default it goes into the current project (`.agents/skills/lexa-flow/`, ignored by git locally), so you can run a big project through lexa-flow and keep working on small ones the usual way. `lf install-skill --remove` takes it away.
 
 | Target | Where | Who gets the role |
 | --- | --- | --- |
-| `install-skill` | `<project>/.claude/skills/lexa-flow/` | Claude Code in this project only |
-| `install-skill claude` | `~/.claude/skills/lexa-flow/` | Claude Code in every project |
+| `install-skill` | `<project>/.agents/skills/lexa-flow/` | agents in this project only |
+| `install-skill --link-claude` | `.claude/skills/lexa-flow` → `.agents/skills/lexa-flow` | the setup agent adds this link only if the Boss needs that path |
 | `install-skill agents` | `~/.agents/skills/lexa-flow/` | agents that read that folder, in every project |
 | `install-skill <dir>` | any skills folder | whoever reads it |
 
@@ -103,8 +102,7 @@ To update, run `cargo install` again; the skills stay as they are.
 | Tool | Used for |
 | --- | --- |
 | [Herdr](https://herdr.dev/) with `hc` (herdr-core) | terminals, panes, spaces |
-| [`claude`](https://docs.anthropic.com/en/docs/claude-code) | boss, workers, merger |
-| [`codex`](https://github.com/openai/codex) | reviewers |
+| Interactive agent CLIs supported by `hc` | one or more, chosen per role |
 | `git`, `bash` | worktrees; the per-project config is a bash file |
 | Rust toolchain (`cargo`) | building `lf` once |
 | `lsof` *(optional)* | stopping a worker's dev server on cleanup |
@@ -114,9 +112,9 @@ Runs on macOS (the system bash 3.2 is enough) and Linux. `jq` and Python are no 
 
 ## Quick start
 
-1. Open the project folder in a Claude Code session inside the Herdr app.
+1. Open the project folder in a coding agent session inside the Herdr app.
 2. Say **"you are the feature boss"** or run `/lexa-flow`.
-3. The boss runs `lf status`, writes `.lexa-flow/config.env` in your repository from [`config.example.env`](config.example.env) (asking only what it can't find in your repo), approves it with `lf trust`, offers to set up OpenSpec, and starts the merger and dev server with `lf team-up`.
+3. On first setup, the Boss asks you to confirm a harness and model for each role. It suggests one tier below the strongest available model for the Boss and two tiers below for workers, reviewers and the merger. It saves your choices in `.lexa-flow/config.env` using [`config.example.env`](config.example.env), runs `lf trust`, offers OpenSpec and starts the team with `lf team-up`.
 4. Ask for a feature:
 
    > Add CSV export to the reports page.
@@ -136,17 +134,16 @@ Everything lexa-flow keeps about a project lives in the project's repository, in
 | `local/` | this machine's working state: task registry, briefs, reports, reviews | ignored by git |
 | `local/config.env` | optional settings of this machine only (a proxy, another model), read after `config.env` | ignored by git |
 
-So each project has its own config: one can review with Claude, another with Codex. The config is bash and gets executed, and a clone, a pull or a merge can change it, so `lf` runs it only after you approved its exact text with `lf trust` (`lf trust --show` prints what changed). The approved copy is kept outside the repository. The main keys:
+The config is bash and gets executed, and a clone, a pull or a merge can change it, so `lf` runs it only after you approved its exact text with `lf trust` (`lf trust --show` prints what changed). The approved copy is kept outside the repository. The main keys:
 
 | Key | Example | Meaning |
 | --- | --- | --- |
 | `REPO_PATH` | `/path/to/repo` | repository this config belongs to |
 | `BASE` | `main` | branch to merge into |
 | `PREFIX` | `myproj-` | terminal name prefix |
-| `WORKER_CMD` | `(claude --model claude-opus-5-5 --permission-mode auto)` | how workers start |
-| `MERGER_CMD` | same shape | how the merger starts |
-| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | how reviewers start |
-| `WORKER_HARNESS` / `MERGER_HARNESS` / `REVIEWER_HARNESS` | `claude`, `codex`, `other` | which agent program a command starts, when its name does not say (a wrapper script). Any program works: put `{prompt}` in the command where it takes its prompt |
+| `AGENT_HARNESS` / `AGENT_MODEL` | `codex` / `gpt-6.2-sol` | shared defaults |
+| `*_HARNESS` / `*_MODEL` | `opencode` / `openai/gpt-6.1-terra` | `BOSS`, `WORKER`, `REVIEWER`, `MERGER` |
+| `*_CMD` | `(my-agent --engine {model} --input {prompt})` | custom command per role |
 | `MAX_REVIEW_ROUNDS` | `3` | rounds before the boss asks you |
 | `REVIEWER_KEEP_ROUNDS` | `1` | rounds of one branch the same reviewer serves in a row before a new one takes over (`1`: a new reviewer every round) |
 | `SLICE_DEPTH` | `normal` | how deep the boss cuts a feature: `off` (one branch), `coarse` (2-3 slices), `normal`, `fine` (one behaviour per slice) |
@@ -160,7 +157,22 @@ So each project has its own config: one can review with Claude, another with Cod
 | `WORKER_PORTS` | `3100-3199` | port range for workers |
 | `COPY` / `WT_SETUP` | `(node_modules .env.local)` | how a new worktree is prepared |
 
-See [`config.example.env`](config.example.env) for every option, including proxy setup.
+Example `.lexa-flow/config.env`: use a shared model, override workers and switch the reviewer model after round one.
+
+```bash
+AGENT_HARNESS=codex
+AGENT_MODEL=gpt-6.1-terra
+BOSS_MODEL=gpt-6.2-sol
+WORKER_HARNESS=opencode
+WORKER_MODEL=openai/gpt-6.1-terra
+lf_select_agent() {
+  if [[ $1 == reviewer && $3 -gt 1 ]]; then REVIEWER_MODEL=$BOSS_MODEL; fi
+}
+```
+
+`lf_select_agent` receives role, branch and round (0 outside review). A nonzero return cancels launch. Run `lf trust` after editing. `lf boss "request"` starts a new Boss; an existing session keeps its model. Projects relying on implicit agent programs must now set a harness or command.
+
+See [`config.example.env`](config.example.env) or `lf playbook config` for all options.
 
 Rules for every agent in one project go in `.lexa-flow/notes.md`. Rules for every project are the role templates in [`roles/`](roles), compiled into the binary; a copy in `~/.config/lexa-flow/roles/` overrides one.
 
@@ -170,6 +182,7 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 
 | Command | Who runs it | What it does |
 | --- | --- | --- |
+| `lf boss <request>` | you | starts a configured Boss |
 | `lf status` | boss | config, slicing depth, terminals, branches in work, worktrees, unmerged branches, OpenSpec changes |
 | `lf team-up` | boss | starts the merger and dev server; safe to rerun |
 | `lf task add/start/list/show/schedule` | boss | durable task planning, ownership, dependencies and dispatch |
@@ -185,7 +198,7 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 | `lf babysit <name>` | boss | watches a worker for its whole task and ends when it needs the boss; recovers from drops, detects blocks |
 | `lf send <name> <text>` | boss | messages an agent so babysit waits for the reply |
 | `lf review-ok <branch>` | boss | allows a review of exactly the current HEAD |
-| `lf review` | worker | starts a fresh Codex reviewer beside itself |
+| `lf review` | worker | starts a fresh reviewer beside itself |
 | `lf verdict <branch>` | boss | `APPROVED` / `STALE` / `NONE` for the current HEAD |
 | `lf merge [--wait] <branch>` | boss | hands an approved branch to the merger; `--wait` ends with `MERGED` or `NOT MERGED` |
 | `lf archive-check <change>` | merger | checks a clean base, completed tasks and strict OpenSpec validation before each user-confirmed archive |
@@ -210,9 +223,9 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 ## FAQ
 
 <details>
-<summary><b>Why Codex for review instead of another Claude?</b></summary>
+<summary><b>Does review require another model?</b></summary>
 
-A different model catches different mistakes, and a fresh reviewer per round has no memory of defending earlier code. Change `REVIEWER_CMD` if you want something else: any agent program can be the reviewer, the worker or the merger.
+No. Use `REVIEWER_MODEL` to choose another model or leave it unset to inherit `AGENT_MODEL`.
 </details>
 
 <details>
@@ -238,7 +251,7 @@ Yes, that is the default: `lf install-skill` in the project folder installs the 
 
 No. Without it, workers use plain branches and reviewers try the result and run the project's tests, linter and build without a spec. The boss offers OpenSpec once and remembers if you decline.
 
-With OpenSpec 2.3, use `openspec init --tools claude,codex --profile core --no-animation --scope project` for a new project. For existing 1.x skills, review `openspec update --dry-run` before `openspec update`: legacy commands may be removed. Commit the project skills and their links before creating worktrees. After archiving, check both `openspec validate --all --strict` and `openspec validate --archived --strict`; only the latter checks archived tasks.
+With OpenSpec 2.3, use `openspec init --tools agents --profile core --no-animation --scope project` for a new project. For existing 1.x skills, review `openspec update --dry-run` before `openspec update`: legacy commands may be removed. Commit the project skills and their links before creating worktrees. After archiving, check both `openspec validate --all --strict` and `openspec validate --archived --strict`; only the latter checks archived tasks.
 </details>
 
 <details>

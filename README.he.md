@@ -7,12 +7,11 @@
 </p>
 
 <p align="center" dir="rtl">
-  <b>הופכים סשן אחד של Claude Code לבוס פיצ'רים שמנהל צוות שלם של סוכני קוד.</b><br>
-  עובדי Claude במקביל, כל אחד ב-worktree משלו, סוקר Codex חדש לכל סקירה וממזג ייעודי — הכול בחלון Herdr אחד.
+  <b>נהלו צוות סוכני קוד מסשן אחד.</b><br>
+  בחרו תוכנה ומודל לכל תפקיד. העובדים פועלים במקביל בעותקי עבודה נפרדים, עם סקירה עצמאית וממזג ייעודי.
 </p>
 
 <p align="center">
-  <a href="https://docs.anthropic.com/en/docs/claude-code/skills"><img alt="Claude Code skill" src="https://img.shields.io/badge/Claude%20Code-skill-D97757?style=flat-square"></a>
   <a href="https://herdr.dev/"><img alt="Runs on Herdr" src="https://img.shields.io/badge/runs%20on-Herdr-111111?style=flat-square"></a>
   <a href="https://github.com/Fission-AI/OpenSpec"><img alt="OpenSpec ready" src="https://img.shields.io/badge/OpenSpec-ready-2EA44F?style=flat-square"></a>
   <img alt="macOS | Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?style=flat-square">
@@ -41,7 +40,7 @@
 - **אתם** מדברים רק עם הבוס: מה לבנות, והאם התוצאה נכונה.
 - **הבוס** מתכנן, מחלק משימות ומאשר סקירות ומיזוגים. הוא לא כותב קוד מוצר.
 - **העובדים** בונים פיצ'רים במקביל, כל אחד בענף, ב-worktree, בפורט ובמרחב משלו.
-- **הסוקרים** הם מודל אחר (Codex), חדש בכל סבב, כך שאין להם מה להגן עליו בקוד. הם בודקים את התוצאה בפועל (הדף בדפדפן, נקודות הקצה, הפקודות) ולא סוקרים את הקוד: איך הקוד כתוב ואילו בדיקות יש לו — זה בין העובד לבוס.
+- **הסוקרים** בודקים את התוצאה כמו משתמשים: בדפדפן, דרך API או בשורת הפקודה.
 - **הממזג** הוא הסוכן היחיד שנוגע בענף הראשי.
 
 כל העברת עבודה נבדקת על ידי הכלי ולא על בסיס אמון: סקירה רצה רק על הקומיט המדויק שהבוס אישר, ומיזוג מתבצע רק כשההכרעה מתאימה ל-HEAD הנוכחי של הענף.
@@ -53,7 +52,7 @@
 - **כל סוג פרויקט, עם רמזים לסוג שלכם.** הלולאה זהה לאפליקציית ווב, ל-CLI או ל-pipeline של נתונים. `PROJECT_KIND` מוסיף רמזים לסוג הזה: מה לבדוק בטלפון ובדסקטופ, איך לחתוך את העבודה, מה הסוקר צריך לנסות. אלה הצעות — הסוכנים מחליטים מה מתאים. הבוס יכול לא להסכים עם רמז, לומר לכם ולערוך עותק לפרויקט הזה (`lf hints`).
 - **לקחים ממשימות קודמות.** כשמשימה לימדה משהו שהעובד הבא היה צריך לגלות מחדש (איפה כבר נמצא פתרון, איזו גישה נכשלה), הבוס שומר זאת עם `lf lessons add`. כל העובדים והסוקרים מקבלים את הרשימה, כך שבעיה שנפתרה לא נפתרת פעמיים.
 - **עובדים במקביל.** `lf mkworker` יוצר worktree, מעתיק קבצים שב-gitignore (`node_modules`, `.env.local`), מריץ הכנה, מקצה פורט פנוי ופותח את העובד במרחב Herdr משלו.
-- **בדיקת התוצאה במודל אחר.** כל סקירה מקבלת סוקר Codex חדש בחלונית ליד העובד. הוא משתמש במה שהענף משנה כפי שהמשימה דורשת ומדווח מה לא עבד — לא איך לשכתב את הקוד ולא אילו בדיקות להוסיף. העובד קורא את ההכרעה ומתקן את הממצאים בעצמו.
+- **סקירה עצמאית.** כברירת מחדל בכל סבב מופעל סוקר חדש לצד העובד. הוא משתמש במה שהענף משנה כפי שהמשימה דורשת ומדווח מה לא עבד — לא איך לשכתב את הקוד ולא אילו בדיקות להוסיף. העובד קורא את ההכרעה ומתקן את הממצאים בעצמו.
 - **הכרעה צמודה לקומיט.** `lf verdict` מחזיר `APPROVED`, `STALE` (הבסיס שינה את אותם קבצים) או `NONE`, ו-`lf merge` מסרב לכל דבר מלבד `APPROVED` עבור ה-HEAD הנוכחי.
 - **לולאות סקירה תחומות.** אחרי `MAX_REVIEW_ROUNDS` סבבים הבוס עוצר ושואל אתכם. סקירה שהסתיימה בלי הכרעה (הסוקר קרס) אינה נספרת כסבב.
 - **השגחה שמתקנת את עצמה.** `babysit` אחד משגיח על עובד לאורך כל המשימה: מחדש חיבורי API שנפלו, ממתין למגבלות שימוש ומסתיים רק כשהעובד צריך את הבוס (נתקע על שאלה, נעלם, או סיים תור בלי דוח). דוח שהבוס כבר קיבל לא מעיר אף אחד פעם שנייה.
@@ -71,10 +70,10 @@
 
 | תפקיד | סוכן | איפה רץ | אורך חיים |
 | --- | --- | --- | --- |
-| בוס | Claude Code (הסשן שלכם) | העותק הראשי של המאגר | כל הסשן |
-| עובד | Claude | worktree, מרחב ופורט משלו | ענף אחד |
-| סוקר | Codex | חלונית מימין לעובד שלו | סבב סקירה אחד |
-| ממזג | Claude | העותק הראשי, לשונית `MERGE_TAB` | קבוע; ההקשר מתאפס לפני כל מיזוג |
+| בוס | `BOSS_HARNESS` | העותק הראשי של המאגר | כל הסשן |
+| עובד | `WORKER_HARNESS` | worktree, מרחב ופורט משלו | ענף אחד |
+| סוקר | `REVIEWER_HARNESS` | חלונית מימין לעובד שלו | סבב סקירה אחד |
+| ממזג | `MERGER_HARNESS` | העותק הראשי, לשונית `MERGE_TAB` | קבוע; ההקשר מתאפס לפני כל מיזוג |
 | שרת פיתוח | `DEV_CMD` | לשונית `DEV_TAB` | קבוע; מופעל מחדש אחרי כל מיזוג |
 
 עם [OpenSpec](https://github.com/Fission-AI/OpenSpec), ענף = worktree = מזהה change. הבוס יוצר את ה-change של כל עובד בעותק הראשי לפני שה-worktree קיים; תוכנית משותפת לכמה עובדים נשארת אצל הבוס. גם פרויקטים בלי OpenSpec עובדים, עם ענפים רגילים.
@@ -92,12 +91,12 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
 התוכנה היא כל מה שהצוות מריץ. אחרי ההתקנה היא לא עושה דבר עד שקוראים לה, והיא נושאת את ההוראות בתוכה: `lf playbook` מדפיס את מדריך הבוס בדיוק עבור הגרסה המותקנת.
 
-ה-skill קובע איפה הסוכן שלכם מציע את תפקיד בוס הפיצ'רים. אלה כמה שורות שאומרות לסוכן לקרוא את המדריך, ולכן הוא לא מתיישן. כברירת מחדל הוא מותקן בפרויקט הנוכחי (`.claude/skills/lexa-flow/`, ש-git מתעלם ממנו מקומית), כך שאפשר לנהל פרויקט גדול דרך lexa-flow ולהמשיך לעבוד על הקטנים כרגיל. `lf install-skill --remove` מסיר אותו.
+ה-skill קובע איפה הסוכן שלכם מציע את תפקיד בוס הפיצ'רים. אלה כמה שורות שאומרות לסוכן לקרוא את המדריך, ולכן הוא לא מתיישן. כברירת מחדל הוא מותקן בפרויקט הנוכחי (`.agents/skills/lexa-flow/`, ש-git מתעלם ממנו מקומית), כך שאפשר לנהל פרויקט גדול דרך lexa-flow ולהמשיך לעבוד על הקטנים כרגיל. `lf install-skill --remove` מסיר אותו.
 
 | יעד | לאן | מי מקבל את התפקיד |
 | --- | --- | --- |
-| `install-skill` | `<project>/.claude/skills/lexa-flow/` | Claude Code בפרויקט הזה בלבד |
-| `install-skill claude` | `~/.claude/skills/lexa-flow/` | Claude Code בכל הפרויקטים |
+| `install-skill` | `<project>/.agents/skills/lexa-flow/` | סוכנים בפרויקט הזה בלבד |
+| `install-skill --link-claude` | `.claude/skills/lexa-flow` → `.agents/skills/lexa-flow` | הסוכן שמבצע את ההתקנה מוסיף קישור רק אם הבוס זקוק לנתיב הזה |
 | `install-skill agents` | `~/.agents/skills/lexa-flow/` | סוכנים שקוראים את התיקייה הזו, בכל הפרויקטים |
 | `install-skill <dir>` | כל תיקיית skills | מי שקורא אותה |
 
@@ -108,8 +107,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | כלי | בשביל מה |
 | --- | --- |
 | [Herdr](https://herdr.dev/) עם `hc` (herdr-core) | טרמינלים, חלוניות, מרחבים |
-| [`claude`](https://docs.anthropic.com/en/docs/claude-code) | בוס, עובדים, ממזג |
-| [`codex`](https://github.com/openai/codex) | סוקרים |
+| תוכנות סוכן אינטראקטיביות הנתמכות על ידי `hc` | אחת או יותר לפי תפקיד |
 | `git`, `bash` | worktrees; קובץ ההגדרות של הפרויקט הוא קובץ bash |
 | Rust (`cargo`) | בניית `lf`, פעם אחת |
 | `lsof` *(רשות)* | עצירת שרת הפיתוח של עובד בזמן ניקוי |
@@ -119,9 +117,9 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
 ## התחלה מהירה
 
-1. פתחו את תיקיית הפרויקט בסשן Claude Code בתוך אפליקציית Herdr.
+1. פתחו את תיקיית הפרויקט בסשן של הסוכן שלכם בתוך אפליקציית Herdr.
 2. אמרו **"you are the feature boss"** או הריצו `/lexa-flow`.
-3. הבוס מריץ `lf status`, כותב את `.lexa-flow/config.env` במאגר שלכם לפי התבנית [`config.example.env`](config.example.env) (ושואל רק מה שלא מצא במאגר), מאשר אותו עם `lf trust`, מציע להגדיר OpenSpec ומעלה את הממזג ואת שרת הפיתוח עם `lf team-up`.
+3. בהגדרה הראשונה הבוס מבקש מכם לאשר תוכנת סוכן ומודל לכל תפקיד. לעצמו הוא מציע מודל ברמה אחת מתחת למודל החזק ביותר שזמין, ולעובדים, לסוקרים ולממזג שתי רמות מתחתיו. הוא שומר את הבחירות בקובץ `.lexa-flow/config.env` לפי התבנית [`config.example.env`](config.example.env), מריץ `lf trust`, מציע להגדיר OpenSpec ומפעיל את הצוות עם `lf team-up`.
 4. בקשו פיצ'ר:
 
    > הוסף ייצוא CSV לעמוד הדוחות.
@@ -141,17 +139,16 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `local/` | מצב העבודה במחשב הזה: רישום המשימות, בריפים, דוחות, סקירות | git מתעלם |
 | `local/config.env` | הגדרות רשות של המחשב הזה בלבד (פרוקסי, מודל אחר), נקרא אחרי `config.env` | git מתעלם |
 
-לכן לכל פרויקט הגדרות משלו: באחד הסוקר הוא Claude, באחר Codex. קובץ ההגדרות הוא bash שמורץ, ו-clone, pull או מיזוג יכולים לשנות אותו. לכן `lf` מריץ אותו רק אחרי שאישרתם בדיוק את הטקסט הזה עם `lf trust` (`lf trust --show` מציג מה השתנה). העותק המאושר נשמר מחוץ למאגר. המפתחות העיקריים:
+קובץ ההגדרות הוא bash שמורץ, ו-clone, pull או מיזוג יכולים לשנות אותו. לכן `lf` מריץ אותו רק אחרי שאישרתם בדיוק את הטקסט הזה עם `lf trust` (`lf trust --show` מציג מה השתנה). העותק המאושר נשמר מחוץ למאגר. המפתחות העיקריים:
 
 | מפתח | דוגמה | משמעות |
 | --- | --- | --- |
 | `REPO_PATH` | `/path/to/repo` | המאגר שההגדרות שייכות לו |
 | `BASE` | `main` | הענף שאליו ממזגים |
 | `PREFIX` | `myproj-` | קידומת לשמות הטרמינלים |
-| `WORKER_CMD` | `(claude --model claude-opus-5-5 --permission-mode auto)` | איך מופעלים עובדים |
-| `MERGER_CMD` | באותה צורה | איך מופעל הממזג |
-| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | איך מופעלים סוקרים |
-| `WORKER_HARNESS` / `MERGER_HARNESS` / `REVIEWER_HARNESS` | `claude`, `codex`, `other` | איזו תוכנת סוכן הפקודה מפעילה, כשהשם שלה לא מגלה זאת (סקריפט עוטף). כל תוכנה מתאימה: שימו `{prompt}` בפקודה במקום שבו היא מקבלת את הפרומפט |
+| `AGENT_HARNESS` / `AGENT_MODEL` | `codex` / `gpt-6.2-sol` | ברירות מחדל משותפות |
+| `*_HARNESS` / `*_MODEL` | `opencode` / `openai/gpt-6.1-terra` | `BOSS`, `WORKER`, `REVIEWER`, `MERGER` |
+| `*_CMD` | `(my-agent --engine {model} --input {prompt})` | פקודה לכל תפקיד |
 | `MAX_REVIEW_ROUNDS` | `3` | סבבי סקירה לפני שהבוס שואל אתכם |
 | `REVIEWER_KEEP_ROUNDS` | `1` | כמה סבבים רצופים של אותו ענף מלווה אותו סוקר לפני שסוקר חדש מחליף אותו (`1`: סוקר חדש בכל סבב) |
 | `SLICE_DEPTH` | `normal` | כמה דק הבוס פורס פיצ'ר: `off` (ענף אחד), `coarse` (2–3 פרוסות), `normal`, `fine` (התנהגות אחת לפרוסה) |
@@ -165,7 +162,22 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `WORKER_PORTS` | `3100-3199` | טווח הפורטים של העובדים |
 | `COPY` / `WT_SETUP` | `(node_modules .env.local)` | איך מכינים worktree חדש |
 
-כל האפשרויות, כולל הגדרת פרוקסי, נמצאות ב-[`config.example.env`](config.example.env) (או `lf playbook config`).
+דוגמה ל־`.lexa-flow/config.env`: מודל משותף, בחירה נפרדת לעובדים והחלפת מודל הסוקר מהסבב השני.
+
+```bash
+AGENT_HARNESS=codex
+AGENT_MODEL=gpt-6.1-terra
+BOSS_MODEL=gpt-6.2-sol
+WORKER_HARNESS=opencode
+WORKER_MODEL=openai/gpt-6.1-terra
+lf_select_agent() {
+  if [[ $1 == reviewer && $3 -gt 1 ]]; then REVIEWER_MODEL=$BOSS_MODEL; fi
+}
+```
+
+הפונקציה `lf_select_agent` מקבלת תפקיד, ענף וסבב (0 מחוץ לסקירה). ערך חזרה שאינו אפס מבטל את ההפעלה. אחרי שינוי הריצו `lf trust`. הפקודה `lf boss "request"` מפעילה בוס חדש; סשן קיים שומר על המודל שלו. בפרויקטים שהסתמכו על בחירת סוכן מובנית יש להגדיר תוכנה או פקודה.
+
+כל האפשרויות נמצאות ב-[`config.example.env`](config.example.env) (או `lf playbook config`).
 
 כללים לכל הסוכנים של פרויקט אחד נכתבים ב-`.lexa-flow/notes.md`. כללים לכל הפרויקטים הם תבניות התפקידים שב-[`roles/`](roles), המקומפלות לתוך התוכנה; עותק ב-`~/.config/lexa-flow/roles/` עוקף תבנית.
 
@@ -175,6 +187,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
 | פקודה | מי מריץ | מה היא עושה |
 | --- | --- | --- |
+| `lf boss <request>` | אתם | מפעיל בוס לפי ההגדרות |
 | `lf status` | בוס | הגדרות, עומק החיתוך, טרמינלים, ענפים בעבודה, worktrees, ענפים שלא מוזגו, changes של OpenSpec |
 | `lf team-up` | בוס | מעלה את הממזג ואת שרת הפיתוח; בטוח להרצה חוזרת |
 | `lf task add/start/list/show/schedule` | בוס | תכנון משימות, בעלות, תלויות והפעלה |
@@ -215,9 +228,9 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 ## שאלות נפוצות
 
 <details>
-<summary><b>למה Codex סוקר ולא עוד Claude?</b></summary>
+<summary><b>האם הסוקר חייב להשתמש במודל אחר?</b></summary>
 
-מודל אחר תופס טעויות אחרות, ולסוקר חדש בכל סבב אין זיכרון של הגנה על קוד קודם. רוצים אחרת? שנו את `REVIEWER_CMD`: כל תוכנת סוכן יכולה להיות הסוקר, העובד או הממזג.
+לא. אפשר להגדיר `REVIEWER_MODEL` או להשאיר אותו לא מוגדר כדי להשתמש ב־`AGENT_MODEL`.
 </details>
 
 <details>
@@ -243,7 +256,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
 לא. בלעדיו העובדים משתמשים בענפים רגילים, והסוקרים מנסים את התוצאה בפועל ומריצים את הבדיקות, ה-linter וה-build של הפרויקט בלי מפרט. הבוס מציע OpenSpec פעם אחת וזוכר אם סירבתם.
 
-בפרויקט חדש עם OpenSpec 2.3 הריצו `openspec init --tools claude,codex --profile core --no-animation --scope project`. לשדרוג skills מגרסה 1.x בדקו את הפלט של `openspec update --dry-run` לפני `openspec update`: פקודות ישנות עלולות להימחק. הכניסו את ה-skills והקישורים שלהם ל-Git לפני יצירת worktrees. אחרי הארכוב הריצו גם `openspec validate --all --strict` וגם `openspec validate --archived --strict`; רק הבדיקה השנייה בודקת משימות בארכיון.
+בפרויקט חדש עם OpenSpec 2.3 הריצו `openspec init --tools agents --profile core --no-animation --scope project`. לשדרוג skills מגרסה 1.x בדקו את הפלט של `openspec update --dry-run` לפני `openspec update`: פקודות ישנות עלולות להימחק. הכניסו את ה-skills והקישורים שלהם ל-Git לפני יצירת worktrees. אחרי הארכוב הריצו גם `openspec validate --all --strict` וגם `openspec validate --archived --strict`; רק הבדיקה השנייה בודקת משימות בארכיון.
 </details>
 
 <details>
