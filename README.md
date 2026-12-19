@@ -23,8 +23,8 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#configuration">Configuration</a> ·
-  <a href="#commands">Commands</a> ·
+  <a href="docs/config.md">Configuration</a> ·
+  <a href="docs/commands.md">Commands</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="roles/boss.md">Full playbook</a>
 </p>
@@ -52,7 +52,7 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 - **Lessons from earlier tasks.** When a task taught something the next worker would have to find out again (where a solution already lives, an approach that failed), the boss keeps it with `lf lessons add`. Every worker and reviewer gets the list, so a solved problem is not solved twice.
 - **Parallel workers.** `lf mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
 - **Independent review.** By default each round starts a fresh reviewer beside the worker. It uses what the branch changes as the task asks it to work and reports what it saw go wrong, not how to rewrite the code or which tests to add. The worker reads the verdict and fixes findings itself.
-- **Commit-pinned verdicts.** `lf verdict` returns `APPROVED`, `STALE` (the base changed the same files) or `NONE`, and `lf merge` refuses anything but `APPROVED` for the current HEAD.
+- **Commit-pinned verdicts.** `lf verdict` returns `APPROVED`, `CHANGES`, `STALE` (the base changed the same files) or `NONE`, and `lf merge` refuses anything but `APPROVED` for the current HEAD.
 - **Bounded review loops.** After `MAX_REVIEW_ROUNDS` the boss stops and asks you instead of looping forever. A review that ended without a verdict (the reviewer crashed) is not a round.
 - **Self-healing babysitting.** One `babysit` watches a worker for its whole task: it resumes dropped API connections, waits out usage limits, and ends only when the worker needs the boss (blocked on a prompt, gone, or a turn that ended without a report). A report the boss already received wakes nobody a second time.
 - **Safe cleanup.** `lf cleanup-worker` runs every check before deleting anything and refuses unmerged branches or dirty worktrees.
@@ -121,96 +121,10 @@ Runs on macOS (the system bash 3.2 is enough) and Linux. `jq` and Python are no 
 
    The boss names the branch, writes the task, starts a worker and reports back when the work is merged and ready for you to check at `DEV_URL`.
 
-## Configuration
+## Documentation
 
-Everything lexa-flow keeps about a project lives in the project's repository, in `.lexa-flow/`:
-
-| Path | What it is | In git |
-| --- | --- | --- |
-| `config.env` | the project's config | committed |
-| `notes.md` | rules for every agent of this project | committed |
-| `lessons.md` | what earlier tasks taught | committed |
-| `hints/<kind>.md` | this project's edited hints | committed |
-| `local/` | this machine's working state: task registry, briefs, reports, reviews | ignored by git |
-| `local/config.env` | optional settings of this machine only (a proxy, another model), read after `config.env` | ignored by git |
-
-The config is bash and gets executed, and a clone, a pull or a merge can change it, so `lf` runs it only after you approved its exact text with `lf trust` (`lf trust --show` prints what changed). The approved copy is kept outside the repository. The main keys:
-
-| Key | Example | Meaning |
-| --- | --- | --- |
-| `REPO_PATH` | `/path/to/repo` | repository this config belongs to |
-| `BASE` | `main` | branch to merge into |
-| `PREFIX` | `myproj-` | terminal name prefix |
-| `AGENT_HARNESS` / `AGENT_MODEL` | `codex` / `gpt-6.2-sol` | shared defaults |
-| `*_HARNESS` / `*_MODEL` | `opencode` / `openai/gpt-6.1-terra` | `BOSS`, `WORKER`, `REVIEWER`, `MERGER` |
-| `*_CMD` | `(my-agent --engine {model} --input {prompt})` | custom command per role |
-| `MAX_REVIEW_ROUNDS` | `3` | rounds before the boss asks you |
-| `REVIEWER_KEEP_ROUNDS` | `1` | rounds of one branch the same reviewer serves in a row before a new one takes over (`1`: a new reviewer every round) |
-| `SLICE_DEPTH` | `normal` | how deep the boss cuts a feature: `off` (one branch), `coarse` (2-3 slices), `normal`, `fine` (one behaviour per slice) |
-| `MAX_SLICE_LINES` | `400` | overrides the depth's size limit: changed lines per branch before the boss is warned to split it |
-| `PROJECT_KIND` | `(web backend)` | kinds of project whose hints the agents get: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, or your own. Empty: none |
-| `MAX_HINT_KB` | `4` | a hint file larger than this is reported |
-| `LESSONS_FILE` / `MAX_LESSONS_KB` | `.lexa-flow/lessons.md` / `4` | where the lessons from earlier tasks are kept, and the size above which the file is reported |
-| `MAX_PARALLEL_WORKERS` | `3` | unfinished task slots; ownership conflicts also serialize |
-| `FB_TASK_HOME` | `.lexa-flow/local/tasks` | durable registry, copied briefs, reports and delivery receipts |
-| `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | main dev server |
-| `WORKER_PORTS` | `3100-3199` | port range for workers |
-| `COPY` / `WT_SETUP` | `(node_modules .env.local)` | how a new worktree is prepared |
-
-Example `.lexa-flow/config.env`: use a shared model, override workers and switch the reviewer model after round one.
-
-```bash
-AGENT_HARNESS=codex
-AGENT_MODEL=gpt-6.1-terra
-BOSS_MODEL=gpt-6.2-sol
-WORKER_HARNESS=opencode
-WORKER_MODEL=openai/gpt-6.1-terra
-lf_select_agent() {
-  if [[ $1 == reviewer && $3 -gt 1 ]]; then REVIEWER_MODEL=$BOSS_MODEL; fi
-}
-```
-
-`lf_select_agent` receives role, branch and round (0 outside review). A nonzero return cancels launch. Run `lf trust` after editing. `lf boss "request"` starts a new Boss; an existing session keeps its model. Projects relying on implicit agent programs must now set a harness or command.
-
-See [`config.example.env`](config.example.env) or `lf playbook config` for all options.
-
-Rules for every agent in one project go in `.lexa-flow/notes.md`. Rules for every project are the role templates in [`roles/`](roles), compiled into the binary; a copy in `~/.config/lexa-flow/roles/` overrides one.
-
-## Commands
-
-One program, `lf`, written in Rust (`lexa-flow` is the same command under its full name). It finds the project from the current git folder. `lf help` lists the commands and `lf <command> --help` explains one: arguments, who runs it, exit codes. The agents on the team read that help themselves.
-
-| Command | Who runs it | What it does |
-| --- | --- | --- |
-| `lf boss <request>` | you | starts a configured Boss |
-| `lf status` | boss | config, slicing depth, terminals, branches in work, worktrees, unmerged branches, OpenSpec changes |
-| `lf team-up` | boss | starts the merger and dev server; safe to rerun |
-| `lf task add/start/list/show/schedule` | boss | durable task planning, ownership, dependencies and dispatch |
-| `lf task brief <ID> --file <brief>` | boss | replaces the brief of a task that is not finished; a worker that already started is not told |
-| `lf task depend <ID> --on <ID>...` / `--on-nothing` | boss | changes what a task that has not started waits for |
-| `lf feature add/list/check/merge/cleanup` | boss | a feature's integration branch: create it, see its slices, merge it into `BASE`, remove it |
-| `lf task report <ID> --state <state> --file <report>` | worker | persist evidence and notify the actual coordinator, idempotently |
-| `lf task accept <ID>` | boss | verify reviewed SHA is merged, accept and release queued dependencies |
-| `lf task recover [--apply]` / `resume <ID>` | boss | inspect/reconcile metadata; explicitly resume only a lost worker in its existing checkout |
-| `lf task takeover` | boss | a Boss that replaces a lost one takes its unfinished tasks and undelivered reports; refused while that Boss is live |
-| `lf task adopt <branch> --worktree <path> --owns <path>... --brief <file>` | boss | register a branch whose worktree exists and whose worker is gone as a lost task, without starting anything; `resume` then puts a worker into it |
-| `lf mkworker <branch> <name> <task>` | boss | direct launch, registered with conservative whole-repo ownership |
-| `lf babysit <name>` | boss | watches a worker for its whole task and ends when it needs the boss; recovers from drops, detects blocks |
-| `lf send <name> <text>` | boss | messages an agent so babysit waits for the reply |
-| `lf review-ok <branch>` | boss | allows a review of exactly the current HEAD |
-| `lf review` | worker | starts a fresh reviewer beside itself |
-| `lf verdict <branch>` | boss | `APPROVED` / `STALE` / `NONE` for the current HEAD |
-| `lf merge [--wait] <branch>` | boss | hands an approved branch to the merger; `--wait` ends with `MERGED` or `NOT MERGED` |
-| `lf archive-check <change>` | merger | checks a clean base, completed tasks and strict OpenSpec validation before each user-confirmed archive |
-| `lf team-down [--keep-dev]` / `watch --stop` | boss | stops the merger and dev server (or only the merger) / the watchdog when the work is done |
-| `lf restart-dev` | boss | restarts the dev server in place |
-| `lf cleanup-worker <branch>` | boss | removes worker, reviewer, space, worktree and branch |
-| `lf hints [show\|copy\|diff\|reset]` | boss | hints by kind of project, and this project's own edited copies |
-| `lf lessons [add\|rm]` | boss | what earlier tasks taught; workers and reviewers get the list |
-| `lf trust [--show]` | you or the boss | approves the project's config after it was created or changed |
-| `lf playbook [boss\|tasks\|config]` | anyone | prints the boss's playbook, the task contract or the config template |
-| `lf install-skill [--remove] [target]` | you | installs or removes the pointer skill |
-| `lf layout` | the tool itself | reads and edits the Herdr app layout, with backups |
+- [**Configuration**](docs/config.md) — choose harnesses and models, set review rules and override settings locally.
+- [**Commands**](docs/commands.md) — start a team, track a task, check a verdict and recover after an interruption.
 
 ## Guardrails
 
@@ -279,6 +193,7 @@ lexa-flow/
 ├── SKILL.md              # the pointer skill that `install-skill` gives an agent
 ├── TASKS.md              # the durable task and feature contract
 ├── AGENTS.md             # for agents changing this repository: build, tests, code map
+├── docs/                 # configuration and command guides
 ├── config.example.env    # per-project config template
 ├── roles/                # the boss's playbook and the other roles, compiled into the binary
 ├── hints/                # hints by kind of project (web, cli, …), compiled into the binary

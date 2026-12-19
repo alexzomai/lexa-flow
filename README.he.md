@@ -23,8 +23,8 @@
   <a href="#איך-זה-עובד">איך זה עובד</a> ·
   <a href="#התקנה">התקנה</a> ·
   <a href="#התחלה-מהירה">התחלה מהירה</a> ·
-  <a href="#הגדרות">הגדרות</a> ·
-  <a href="#פקודות">פקודות</a> ·
+  <a href="docs/config.he.md">הגדרות</a> ·
+  <a href="docs/commands.he.md">פקודות</a> ·
   <a href="#שאלות-נפוצות">שאלות נפוצות</a> ·
   <a href="roles/boss.md">המדריך המלא (באנגלית)</a>
 </p>
@@ -53,7 +53,7 @@
 - **לקחים ממשימות קודמות.** כשמשימה לימדה משהו שהעובד הבא היה צריך לגלות מחדש (איפה כבר נמצא פתרון, איזו גישה נכשלה), הבוס שומר זאת עם `lf lessons add`. כל העובדים והסוקרים מקבלים את הרשימה, כך שבעיה שנפתרה לא נפתרת פעמיים.
 - **עובדים במקביל.** `lf mkworker` יוצר worktree, מעתיק קבצים שב-gitignore (`node_modules`, `.env.local`), מריץ הכנה, מקצה פורט פנוי ופותח את העובד במרחב Herdr משלו.
 - **סקירה עצמאית.** כברירת מחדל בכל סבב מופעל סוקר חדש לצד העובד. הוא משתמש במה שהענף משנה כפי שהמשימה דורשת ומדווח מה לא עבד — לא איך לשכתב את הקוד ולא אילו בדיקות להוסיף. העובד קורא את ההכרעה ומתקן את הממצאים בעצמו.
-- **הכרעה צמודה לקומיט.** `lf verdict` מחזיר `APPROVED`, `STALE` (הבסיס שינה את אותם קבצים) או `NONE`, ו-`lf merge` מסרב לכל דבר מלבד `APPROVED` עבור ה-HEAD הנוכחי.
+- **הכרעה צמודה לקומיט.** `lf verdict` מחזיר `APPROVED`, `CHANGES`, `STALE` (הבסיס שינה את אותם קבצים) או `NONE`, ו-`lf merge` מסרב לכל דבר מלבד `APPROVED` עבור ה-HEAD הנוכחי.
 - **לולאות סקירה תחומות.** אחרי `MAX_REVIEW_ROUNDS` סבבים הבוס עוצר ושואל אתכם. סקירה שהסתיימה בלי הכרעה (הסוקר קרס) אינה נספרת כסבב.
 - **השגחה שמתקנת את עצמה.** `babysit` אחד משגיח על עובד לאורך כל המשימה: מחדש חיבורי API שנפלו, ממתין למגבלות שימוש ומסתיים רק כשהעובד צריך את הבוס (נתקע על שאלה, נעלם, או סיים תור בלי דוח). דוח שהבוס כבר קיבל לא מעיר אף אחד פעם שנייה.
 - **ניקוי בטוח.** `lf cleanup-worker` מריץ את כל הבדיקות לפני שהוא מוחק משהו, ומסרב לענפים שלא מוזגו ול-worktree עם שינויים שלא נשמרו.
@@ -126,96 +126,10 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
    הבוס נותן שם לענף, כותב את המשימה, מפעיל עובד ומדווח כשהעבודה מוזגה ומוכנה לבדיקה שלכם ב-`DEV_URL`.
 
-## הגדרות
+## תיעוד
 
-כל מה ש-lexa-flow שומר על פרויקט נמצא במאגר של הפרויקט, בתיקייה `.lexa-flow/`:
-
-| נתיב | מה זה | ב-git |
-| --- | --- | --- |
-| `config.env` | קובץ ההגדרות של הפרויקט | נכנס ל-commit |
-| `notes.md` | כללים לכל הסוכנים של הפרויקט | נכנס ל-commit |
-| `lessons.md` | לקחים ממשימות קודמות | נכנס ל-commit |
-| `hints/<kind>.md` | הרמזים הערוכים של הפרויקט | נכנס ל-commit |
-| `local/` | מצב העבודה במחשב הזה: רישום המשימות, בריפים, דוחות, סקירות | git מתעלם |
-| `local/config.env` | הגדרות רשות של המחשב הזה בלבד (פרוקסי, מודל אחר), נקרא אחרי `config.env` | git מתעלם |
-
-קובץ ההגדרות הוא bash שמורץ, ו-clone, pull או מיזוג יכולים לשנות אותו. לכן `lf` מריץ אותו רק אחרי שאישרתם בדיוק את הטקסט הזה עם `lf trust` (`lf trust --show` מציג מה השתנה). העותק המאושר נשמר מחוץ למאגר. המפתחות העיקריים:
-
-| מפתח | דוגמה | משמעות |
-| --- | --- | --- |
-| `REPO_PATH` | `/path/to/repo` | המאגר שההגדרות שייכות לו |
-| `BASE` | `main` | הענף שאליו ממזגים |
-| `PREFIX` | `myproj-` | קידומת לשמות הטרמינלים |
-| `AGENT_HARNESS` / `AGENT_MODEL` | `codex` / `gpt-6.2-sol` | ברירות מחדל משותפות |
-| `*_HARNESS` / `*_MODEL` | `opencode` / `openai/gpt-6.1-terra` | `BOSS`, `WORKER`, `REVIEWER`, `MERGER` |
-| `*_CMD` | `(my-agent --engine {model} --input {prompt})` | פקודה לכל תפקיד |
-| `MAX_REVIEW_ROUNDS` | `3` | סבבי סקירה לפני שהבוס שואל אתכם |
-| `REVIEWER_KEEP_ROUNDS` | `1` | כמה סבבים רצופים של אותו ענף מלווה אותו סוקר לפני שסוקר חדש מחליף אותו (`1`: סוקר חדש בכל סבב) |
-| `SLICE_DEPTH` | `normal` | כמה דק הבוס פורס פיצ'ר: `off` (ענף אחד), `coarse` (2–3 פרוסות), `normal`, `fine` (התנהגות אחת לפרוסה) |
-| `MAX_SLICE_LINES` | `400` | עוקף את מגבלת הגודל של העומק שנבחר: מספר השורות ששונו בענף שמעליו הבוס מקבל אזהרה |
-| `PROJECT_KIND` | `(web backend)` | סוגי הפרויקט שהסוכנים מקבלים את הרמזים שלהם: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, או סוג משלכם. ריק: בלי רמזים |
-| `MAX_HINT_KB` | `4` | קובץ רמזים גדול מזה מקבל אזהרה |
-| `LESSONS_FILE` / `MAX_LESSONS_KB` | `.lexa-flow/lessons.md` / `4` | איפה נשמרים הלקחים ממשימות קודמות, והגודל שמעליו הקובץ מקבל אזהרה |
-| `MAX_PARALLEL_WORKERS` | `3` | מספר המשימות הפתוחות בו-זמנית; גם התנגשות בבעלות על קבצים מעמידה משימות בתור |
-| `FB_TASK_HOME` | `.lexa-flow/local/tasks` | הרישום, עותקי הבריפים, הדוחות ואישורי המסירה |
-| `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | שרת הפיתוח הראשי |
-| `WORKER_PORTS` | `3100-3199` | טווח הפורטים של העובדים |
-| `COPY` / `WT_SETUP` | `(node_modules .env.local)` | איך מכינים worktree חדש |
-
-דוגמה ל־`.lexa-flow/config.env`: מודל משותף, בחירה נפרדת לעובדים והחלפת מודל הסוקר מהסבב השני.
-
-```bash
-AGENT_HARNESS=codex
-AGENT_MODEL=gpt-6.1-terra
-BOSS_MODEL=gpt-6.2-sol
-WORKER_HARNESS=opencode
-WORKER_MODEL=openai/gpt-6.1-terra
-lf_select_agent() {
-  if [[ $1 == reviewer && $3 -gt 1 ]]; then REVIEWER_MODEL=$BOSS_MODEL; fi
-}
-```
-
-הפונקציה `lf_select_agent` מקבלת תפקיד, ענף וסבב (0 מחוץ לסקירה). ערך חזרה שאינו אפס מבטל את ההפעלה. אחרי שינוי הריצו `lf trust`. הפקודה `lf boss "request"` מפעילה בוס חדש; סשן קיים שומר על המודל שלו. בפרויקטים שהסתמכו על בחירת סוכן מובנית יש להגדיר תוכנה או פקודה.
-
-כל האפשרויות נמצאות ב-[`config.example.env`](config.example.env) (או `lf playbook config`).
-
-כללים לכל הסוכנים של פרויקט אחד נכתבים ב-`.lexa-flow/notes.md`. כללים לכל הפרויקטים הם תבניות התפקידים שב-[`roles/`](roles), המקומפלות לתוך התוכנה; עותק ב-`~/.config/lexa-flow/roles/` עוקף תבנית.
-
-## פקודות
-
-תוכנה אחת, `lf`, כתובה ב-Rust (`lexa-flow` היא אותה פקודה בשמה המלא). היא מזהה את הפרויקט לפי תיקיית ה-git הנוכחית. `lf help` מציג את הפקודות ו-`lf <command> --help` מסביר פקודה אחת: ארגומנטים, מי מריץ אותה וקודי יציאה. סוכני הצוות קוראים את העזרה הזו בעצמם.
-
-| פקודה | מי מריץ | מה היא עושה |
-| --- | --- | --- |
-| `lf boss <request>` | אתם | מפעיל בוס לפי ההגדרות |
-| `lf status` | בוס | הגדרות, עומק החיתוך, טרמינלים, ענפים בעבודה, worktrees, ענפים שלא מוזגו, changes של OpenSpec |
-| `lf team-up` | בוס | מעלה את הממזג ואת שרת הפיתוח; בטוח להרצה חוזרת |
-| `lf task add/start/list/show/schedule` | בוס | תכנון משימות, בעלות, תלויות והפעלה |
-| `lf task brief <ID> --file <brief>` | בוס | מחליף את הבריף של משימה שלא הסתיימה; עובד שכבר התחיל אינו מקבל על כך הודעה |
-| `lf task depend <ID> --on <ID>...` / `--on-nothing` | בוס | משנה במה תלויה משימה שעוד לא התחילה |
-| `lf feature add/list/check/merge/cleanup` | בוס | ענף האינטגרציה של פיצ'ר: יצירה, הצגת הפרוסות, מיזוג ל-`BASE`, הסרה |
-| `lf task report <ID> --state <state> --file <report>` | עובד | שומר את התוצאה ומודיע למתאם, באופן אידמפוטנטי |
-| `lf task accept <ID>` | בוס | מוודא שה-SHA שנסקר מוזג, מקבל את המשימה ומשחרר את התלויות בה |
-| `lf task recover [--apply]` / `resume <ID>` | בוס | בדיקה ויישור של המטא-דאטה; חידוש מפורש של עובד שאבד, ב-worktree הקיים שלו |
-| `lf task takeover` | בוס | בוס שמחליף בוס שאבד לוקח את המשימות הפתוחות שלו ואת הדוחות שלא נמסרו; נדחה כל עוד אותו בוס חי |
-| `lf task adopt <branch> --worktree <path> --owns <path>... --brief <file>` | בוס | רישום ענף שיש לו worktree ואין לו עובד כמשימה שאבדה, בלי להפעיל דבר; לאחר מכן `resume` מפעיל בו עובד |
-| `lf mkworker <branch> <name> <task>` | בוס | הפעלה ישירה; הבעלות היא על כל המאגר |
-| `lf babysit <name>` | בוס | משגיח על עובד לאורך כל המשימה ומסתיים כשהוא צריך את הבוס; מתאושש מנפילות, מזהה חסימות |
-| `lf send <name> <text>` | בוס | שולח הודעה לסוכן כך ש-babysit יחכה לתשובה |
-| `lf review-ok <branch>` | בוס | מאשר סקירה של ה-HEAD הנוכחי בדיוק |
-| `lf review` | עובד | מפעיל סוקר חדש לידו |
-| `lf verdict <branch>` | בוס | `APPROVED` / `STALE` / `NONE` עבור ה-HEAD הנוכחי |
-| `lf merge [--wait] <branch>` | בוס | מעביר ענף מאושר לממזג; עם `--wait` מסתיים ב-`MERGED` או `NOT MERGED` |
-| `lf archive-check <change>` | ממזג | לפני כל ארכוב שאישרתם, בודק שענף הבסיס נקי, שכל המשימות הושלמו ושהשינוי עובר אימות קפדני של OpenSpec |
-| `lf team-down [--keep-dev]` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח (או רק את הממזג) / את כלב השמירה כשהעבודה הסתיימה |
-| `lf restart-dev` | בוס | מפעיל מחדש את שרת הפיתוח במקומו |
-| `lf cleanup-worker <branch>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
-| `lf hints [show\|copy\|diff\|reset]` | בוס | רמזים לפי סוג פרויקט, והעותקים הערוכים של הפרויקט הזה |
-| `lf lessons [add\|rm]` | בוס | לקחים ממשימות קודמות; העובדים והסוקרים מקבלים את הרשימה |
-| `lf trust [--show]` | אתם או הבוס | מאשר את קובץ ההגדרות של הפרויקט אחרי יצירה או שינוי |
-| `lf playbook [boss\|tasks\|config]` | כל אחד | מדפיס את מדריך הבוס, את חוזה המשימות או את תבנית ההגדרות |
-| `lf install-skill [--remove] [target]` | אתם | מתקין או מסיר את ה-skill המצביע |
-| `lf layout` | הכלי עצמו | קורא ועורך את פריסת Herdr, עם גיבויים |
+- [**הגדרות**](docs/config.he.md) — בחירת תוכנות ומודלים, כללי סקירה והגדרות מקומיות.
+- [**פקודות**](docs/commands.he.md) — הפעלת צוות, מעקב אחר משימות, בדיקת תוצאות סקירה והתאוששות מתקלה.
 
 ## גבולות לסוכנים
 
@@ -286,6 +200,7 @@ lexa-flow/
 ├── SKILL.md              # the pointer skill that `install-skill` gives an agent
 ├── TASKS.md              # the durable task and feature contract
 ├── AGENTS.md             # for agents changing this repository: build, tests, code map
+├── docs/                 # מדריכי הגדרות ופקודות
 ├── config.example.env    # per-project config template
 ├── roles/                # the boss's playbook and the other roles, compiled into the binary
 ├── hints/                # hints by kind of project (web, cli, …), compiled into the binary

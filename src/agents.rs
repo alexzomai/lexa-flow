@@ -35,8 +35,8 @@ impl Agent {
         }
         if self.model == "none" {
             self.model.clear();
-        } else if self.model == "latest-sol" && self.harness == "codex" {
-            self.model = latest_sol()?;
+        } else if let Some(family) = latest_family(&self.harness, &self.model) {
+            self.model = latest_gpt(&self.harness, family, &self.model, &key)?;
         }
         if self.has("{model}") && self.model.is_empty() {
             bail!("{key}_CMD needs {{model}}: set {key}_MODEL or remove the placeholder, then run `lf trust`");
@@ -105,13 +105,38 @@ pub fn default_reset(harness: &str) -> &'static str {
     }
 }
 
-// Compatibility for projects explicitly opting into this model selector.
-fn latest_sol() -> Res<String> {
-    let re = Regex::new(r"^gpt-([0-9]+(?:\.[0-9]+)*)-sol$").unwrap();
-    let cache: serde_json::Value = std::fs::read_to_string(home().join(".codex/models_cache.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    cache["models"].as_array().into_iter().flatten()
-        .filter_map(|m| m["slug"].as_str().or(m["id"].as_str()))
-        .filter_map(|id| re.captures(id).map(|c| (c[1].split('.').filter_map(|n| n.parse::<u64>().ok()).collect::<Vec<_>>(), id)))
-        .max().map(|(_, id)| id.to_string())
-        .ok_or_else(|| fail("latest-sol: no matching cached model; set an explicit role model in .lexa-flow/config.env and run `lf trust`"))
+fn latest_family<'a>(harness: &str, model: &'a str) -> Option<&'a str> {
+    let id = match harness {
+        "codex" if model == "latest-sol" => return Some("sol"),
+        "codex" => model,
+        "opencode" => model.strip_prefix("openai/").unwrap_or(model),
+        _ => return None,
+    };
+    let family = id.strip_prefix("gpt-")?.strip_suffix("-latest")?;
+    matches!(family, "astra" | "sol" | "terra" | "luna").then_some(family)
+}
+
+// Resolve before fingerprinting so a new version cannot reuse an old reviewer.
+fn latest_gpt(harness: &str, family: &str, alias: &str, key: &str) -> Res<String> {
+    let hint = format!("set an exact {key}_MODEL in .lexa-flow/config.env and run `lf trust`");
+    let (prefix, ids, source): (&str, Vec<String>, &str) = if harness == "opencode" {
+        let Some(list) = run(&["opencode", "models", "--standalone"]).ok().filter(|o| o.ok()) else {
+            bail!("{alias}: cannot list models; check `opencode models --standalone` or {hint}");
+        };
+        ("openai/", list.out.lines().map(|s| s.trim().to_owned()).collect(), "`opencode models --standalone`")
+    } else {
+        let dir = env("CODEX_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".codex"));
+        let cache: serde_json::Value = std::fs::read(dir.join("models_cache.json")).ok()
+            .and_then(|s| serde_json::from_slice(&s).ok()).unwrap_or_default();
+        let ids = cache["models"].as_array().into_iter().flatten()
+            .filter(|m| m["visibility"] != "hide")
+            .filter_map(|m| m["slug"].as_str().or(m["id"].as_str()).map(String::from)).collect();
+        ("", ids, "Codex models_cache.json")
+    };
+    let re = Regex::new(&format!(r"^{prefix}gpt-([0-9]+(?:\.[0-9]+)*)-{family}$")).unwrap();
+    ids.into_iter().filter_map(|id| {
+        let version = re.captures(&id)?[1].split('.').map(str::parse::<u64>).collect::<Result<Vec<_>, _>>().ok()?;
+        Some((version, id))
+    }).max().map(|(_, id)| id)
+        .ok_or_else(|| fail(format!("{alias}: no matching cached model in {source}; {hint}")))
 }

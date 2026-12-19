@@ -106,7 +106,7 @@ class TaskTests(unittest.TestCase):
         (self.root/'bin').mkdir(); (self.root/'bin/hc').write_text(HC); (self.root/'bin/hc').chmod(0o755)
         # The agent programs the fixture's config names exist (and do nothing): no test starts one.
         for program in ('fixture-worker','codex','claude'):(self.root/'bin'/program).write_text('#!/bin/sh\n');(self.root/'bin'/program).chmod(0o755)
-        self.env={k:v for k,v in os.environ.items() if not k.startswith(('FB_','LEXA_','HC_'))}
+        self.env={k:v for k,v in os.environ.items() if k!='CODEX_HOME' and not k.startswith(('FB_','LEXA_','HC_'))}
         self.env.update(HOME=str(self.home),FIXTURE=str(self.root),FB_REPO=str(self.repo),FB_PROJ='fixture',FB_TASK_HOME=str(self.root/'durable'),
             HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',LEXA_FLOW_NO_TRUST='1',LEXA_FLOW_TEST_FAST='1',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
             GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_SYSTEM=os.devnull,GIT_AUTHOR_NAME='Fixture',GIT_AUTHOR_EMAIL='fixture@example.invalid',GIT_COMMITTER_NAME='Fixture',GIT_COMMITTER_EMAIL='fixture@example.invalid')
@@ -763,6 +763,33 @@ lf_select_agent() {
         cache.write_text(json.dumps({'models':[{'slug':'gpt-6.9-sol'},{'id':'gpt-6.10-sol'}]}))
         self.call('feature',cmd='review')
         self.assertIn('gpt-6.10-sol',self.calls('run')[-1])
+    def test_latest_family_uses_the_selected_harness_catalog(self):
+        self.conf.write_text('''AGENT_HARNESS=codex
+AGENT_MODEL=gpt-terra-latest
+BOSS_MODEL=gpt-astra-latest
+WORKER_HARNESS=opencode
+REVIEWER_MODEL=gpt-sol-latest
+''')
+        cache=self.root/'custom-codex';cache.mkdir();self.env['CODEX_HOME']=str(cache)
+        (cache/'models_cache.json').write_text(json.dumps({'models':[
+            {'slug':'gpt-6.10-astra'}, {'slug':'gpt-6.9-astra'}, {'slug':'gpt-7-astra','visibility':'hide'},
+            {'slug':'gpt-8-astra-fast'}, {'id':'gpt-6-sol'}, {'slug':'gpt-6.1-terra'}]}))
+        cli=self.root/'bin/opencode'
+        cli.write_text('#!/bin/sh\n[ "$*" = "models --standalone" ] || exit 1\necho other/gpt-9-terra\necho openai/gpt-7-terra-fast\necho openai/gpt-6.2-terra\n')
+        cli.chmod(0o755)
+        self.call('request',cmd='boss');self.assertIn('gpt-6.10-astra',self.calls('run')[-1])
+        self.call(cmd='team-up');self.assertIn('gpt-6.1-terra',self.calls('run')[-1])
+        self.ready();self.assertIn('openai/gpt-6.2-terra',self.calls('run')[-1])
+        self.call('feature',cmd='review');self.assertIn('gpt-6-sol',self.calls('run')[-1])
+    def test_latest_opencode_missing_catalog_and_pinned_model(self):
+        self.conf.write_text('BOSS_HARNESS=opencode\nBOSS_MODEL=openai/gpt-astra-latest\n')
+        cli=self.root/'bin/opencode';cli.write_text('#!/bin/sh\nexit 1\n');cli.chmod(0o755)
+        self.assertIn('cannot list models',self.call('request',cmd='boss',ok=False).stderr)
+        cli.write_text('#!/bin/sh\necho openai/gpt-7-sol\n')
+        self.assertIn('BOSS_MODEL',self.call('request',cmd='boss',ok=False).stderr)
+        self.assertFalse(self.calls('run'))
+        self.conf.write_text('BOSS_HARNESS=opencode\nBOSS_MODEL=openai/gpt-6-astra\n')
+        self.call('request',cmd='boss');self.assertIn('openai/gpt-6-astra',self.calls('run')[-1])
     def test_missing_role_and_model_do_not_launch_defaults(self):
         self.conf.write_text('BASE=main\n')
         self.assertIn('worker not configured',self.call(cmd='status').stdout)

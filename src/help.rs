@@ -24,6 +24,8 @@ open tasks and open features one per line (finished ones are counted; the JSON i
 Use it after a restart or context compaction instead of relying on memory.
 Agents shows static defaults, not the result of an optional lf_select_agent function. Set
 AGENT_HARNESS and AGENT_MODEL or configure each role separately (`lf playbook config`).
+Codex and OpenCode resolve gpt-<family>-latest (astra, sol, terra, luna) at launch, after
+lf_select_agent. An unavailable alias exits 1; refresh the catalog or specify an exact ID.
 New launches require a harness or command. Failed selection exits 1 before starting the agent.
 Lines that start with `warning:` name what needs you: an agent program of the config that is not
 installed (a wrong flag shows only when the program starts), a WT_SETUP script that is not in the
