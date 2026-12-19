@@ -33,11 +33,13 @@
 
 ## Why
 
+**You can run `lf` from any terminal, including over SSH.** It uses `hc` (Herdr Core) to manage agent sessions. The Herdr app is optional: it displays the team in spaces, tabs and panes.
+
 One agent in one checkout is a bottleneck: it works on one thing at a time, reviews its own code and needs you to merge. lexa-flow splits that job into roles, the way a real team does:
 
 - **You** talk only to the boss: what to build, and whether the result is right.
 - **The boss** plans, hands out tasks, gates reviews and merges. It never writes product code.
-- **Workers** build features in parallel, each in its own branch, worktree, port and app space.
+- **Workers** build features in parallel, each with its own branch, worktree and port.
 - **Reviewers** test the result as a user would, in a browser, through an API or on the command line.
 - **The merger** is the only agent that touches the main branch.
 
@@ -50,7 +52,7 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 - **Small slices, not one big branch.** A feature gets an integration branch (`lf feature add`) and is built as small slices (`lf task add --into`), each with its own worker, review and merge. Independent slices run in parallel; the feature reaches `BASE` once, when every slice is in. The project sets how deep features are cut (`SLICE_DEPTH`), and a branch that outgrows `MAX_SLICE_LINES` is flagged to the boss.
 - **Any kind of project, with hints for yours.** The loop is the same for a web app, a CLI or a data pipeline. `PROJECT_KIND` adds hints for that kind (what to check on a phone and on a desktop, how to cut the work, what a reviewer should try). They are suggestions: the agents decide what applies. The boss can disagree with one, tell you, and edit a copy for that project (`lf hints`).
 - **Lessons from earlier tasks.** When a task taught something the next worker would have to find out again (where a solution already lives, an approach that failed), the boss keeps it with `lf lessons add`. Every worker and reviewer gets the list, so a solved problem is not solved twice.
-- **Parallel workers.** `lf mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
+- **Parallel workers.** `lf mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and starts the worker in its own `hc` terminal.
 - **Independent review.** By default each round starts a fresh reviewer beside the worker. It uses what the branch changes as the task asks it to work and reports what it saw go wrong, not how to rewrite the code or which tests to add. The worker reads the verdict and fixes findings itself.
 - **Commit-pinned verdicts.** `lf verdict` returns `APPROVED`, `CHANGES`, `STALE` (the base changed the same files) or `NONE`, and `lf merge` refuses anything but `APPROVED` for the current HEAD.
 - **Bounded review loops.** After `MAX_REVIEW_ROUNDS` the boss stops and asks you instead of looping forever. A review that ended without a verdict (the reviewer crashed) is not a round.
@@ -70,9 +72,9 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 | Role | Agent | Where it runs | Lifetime |
 | --- | --- | --- | --- |
 | Boss | `BOSS_HARNESS` | main checkout | the whole session |
-| Worker | `WORKER_HARNESS` | own worktree, own app space, own port | one branch |
-| Reviewer | `REVIEWER_HARNESS` | pane right of its worker | one review round |
-| Merger | `MERGER_HARNESS` | main checkout, `MERGE_TAB` tab | standing, context reset before each merge |
+| Worker | `WORKER_HARNESS` | own worktree and port | one branch |
+| Reviewer | `REVIEWER_HARNESS` | separate terminal in the worker's worktree | one review round |
+| Merger | `MERGER_HARNESS` | main checkout | standing, context reset before each merge |
 | Dev server | `DEV_CMD` | `DEV_TAB` tab | standing, restarted after each merge |
 
 With [OpenSpec](https://github.com/Fission-AI/OpenSpec), branch = worktree = change id. The boss creates each worker's change in the main checkout before the worktree exists; a shared multi-worker plan stays with the boss. Projects without OpenSpec work too, with plain branches.
@@ -101,7 +103,7 @@ To update, run `cargo install` again; the skills stay as they are.
 
 | Tool | Used for |
 | --- | --- |
-| [Herdr](https://herdr.dev/) with `hc` (herdr-core) | terminals, panes, spaces |
+| [`hc` (Herdr Core)](https://herdr.dev/) | starts and manages agent terminals |
 | Interactive agent CLIs supported by `hc` | one or more, chosen per role |
 | `git`, `bash` | worktrees; the per-project config is a bash file |
 | Rust toolchain (`cargo`) | building `lf` once |
@@ -112,7 +114,7 @@ Runs on macOS (the system bash 3.2 is enough) and Linux. `jq` and Python are no 
 
 ## Quick start
 
-1. Open the project folder in a coding agent session inside the Herdr app.
+1. Open the project in any terminal. If the team is already configured, run `lf boss "Add CSV export to the reports page"` to start a Boss in `hc`. For first-time setup, start your agent in an `hc` terminal and follow the steps below.
 2. Say **"you are the feature boss"** or run `/lexa-flow`.
 3. On first setup, the Boss asks you to confirm a harness and model for each role. It suggests one tier below the strongest available model for the Boss and two tiers below for workers, reviewers and the merger. It saves your choices in `.lexa-flow/config.env` using [`config.example.env`](config.example.env), runs `lf trust`, offers OpenSpec and starts the team with `lf team-up`.
 4. Ask for a feature:
