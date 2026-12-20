@@ -16,7 +16,7 @@
   <a href="https://github.com/Fission-AI/OpenSpec"><img alt="OpenSpec ready" src="https://img.shields.io/badge/OpenSpec-ready-2EA44F?style=flat-square"></a>
   <img alt="macOS | Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?style=flat-square">
   <img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MITNC-1.0 License" src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -208,4 +208,4 @@ Working files (the task registry, `state.json`, review reports, setup logs, layo
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
